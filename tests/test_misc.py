@@ -49,8 +49,8 @@ def test_languages_complete():
         assert set(TEXTS[lang]) == keys
     for code in errors.ERROR_CODES:
         assert code in keys
-    permission = "Download only content you own or have permission to use."
-    assert permission in t("en", "start") and permission in t("en", "help", limit=49)
+    for lang in ("uz", "ru", "en"):
+        assert "Instagram" in t(lang, "start") and "49" in t(lang, "help", limit=49)
     assert pick_lang("uz") == "uz" and pick_lang("ru-RU") == "ru" and pick_lang("de") == "en"
     assert pick_lang(None) == "en"
 

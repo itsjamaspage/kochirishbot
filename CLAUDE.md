@@ -31,7 +31,6 @@ Rules:
 
 - Public content only. Never ask a user for their social media password or cookies.
 - Delete every downloaded file right after it is sent (or after a failure).
-- `/start` and `/help` include one line: "Download only content you own or have permission to use."
 
 ## 3. Stack
 
@@ -77,7 +76,7 @@ social-dl-bot/
 ### Commands
 
 - `/start` — short welcome: what the bot does, the three supported platforms, "send me a link".
-- `/help` — supported link types, the 50 MB limit, the permission line.
+- `/help` — supported link types, the 50 MB limit. (No permission line: removed at the owner's request.)
 
 Register both with `set_my_commands`.
 

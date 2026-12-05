@@ -153,4 +153,3 @@ bot/
 tests/          detect, Threads parser (HTML fixtures: video, photo, carousel, text-only), format choice, X media, albums, handler flow
 ```
 
-Download only content you own or have permission to use.

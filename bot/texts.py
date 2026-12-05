@@ -6,16 +6,14 @@ TEXTS: dict[str, dict[str, str]] = {
     "uz": {
         "start": (
             "Salom! Men Instagram, X (Twitter) va Threads’dagi ochiq postlardan video va rasmlarni yuklab beraman.\n"
-            "Post havolasini yuboring.\n\n"
-            "Faqat o‘zingizga tegishli yoki ruxsat olingan kontentni yuklab oling."
+            "Post havolasini yuboring."
         ),
         "help": (
             "Qo‘llab-quvvatlanadigan havolalar:\n"
             "• Instagram: /reel/, /p/, /tv/\n"
             "• X: x.com/…/status/…, twitter.com/…/status/…\n"
             "• Threads: threads.com/@user/post/…, /t/…\n\n"
-            "Video va rasmlar, karusellar ham (20 tagacha). Har bir video {limit} MB dan oshmasligi kerak.\n"
-            "Faqat o‘zingizga tegishli yoki ruxsat olingan kontentni yuklab oling."
+            "Video va rasmlar, karusellar ham (20 tagacha). Har bir video {limit} MB dan oshmasligi kerak."
         ),
         "cmd_start": "Botni ishga tushirish",
         "cmd_help": "Yordam",
@@ -31,16 +29,14 @@ TEXTS: dict[str, dict[str, str]] = {
     "ru": {
         "start": (
             "Привет! Я скачиваю видео и фото из открытых постов Instagram, X (Twitter) и Threads.\n"
-            "Пришлите ссылку на пост.\n\n"
-            "Скачивайте только свой контент или контент, на который у вас есть разрешение."
+            "Пришлите ссылку на пост."
         ),
         "help": (
             "Поддерживаемые ссылки:\n"
             "• Instagram: /reel/, /p/, /tv/\n"
             "• X: x.com/…/status/…, twitter.com/…/status/…\n"
             "• Threads: threads.com/@user/post/…, /t/…\n\n"
-            "Видео и фото, включая карусели (до 20 штук). Каждое видео — до {limit} МБ.\n"
-            "Скачивайте только свой контент или контент, на который у вас есть разрешение."
+            "Видео и фото, включая карусели (до 20 штук). Каждое видео — до {limit} МБ."
         ),
         "cmd_start": "Запустить бота",
         "cmd_help": "Помощь",
@@ -56,16 +52,14 @@ TEXTS: dict[str, dict[str, str]] = {
     "en": {
         "start": (
             "Hi! I download videos and photos from public Instagram, X (Twitter) and Threads posts.\n"
-            "Send me a link.\n\n"
-            "Download only content you own or have permission to use."
+            "Send me a link."
         ),
         "help": (
             "Supported links:\n"
             "• Instagram: /reel/, /p/, /tv/\n"
             "• X: x.com/…/status/…, twitter.com/…/status/…\n"
             "• Threads: threads.com/@user/post/…, /t/…\n\n"
-            "Videos and photos, carousels too (up to 20 items). Each video must be under {limit} MB.\n"
-            "Download only content you own or have permission to use."
+            "Videos and photos, carousels too (up to 20 items). Each video must be under {limit} MB."
         ),
         "cmd_start": "Start the bot",
         "cmd_help": "Help",
