@@ -1,0 +1,69 @@
+"""Entry point: python -m bot.main"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import sys
+
+from aiogram import Bot, Dispatcher
+from aiogram.types import BotCommand
+
+from .cleanup import wipe_tmp
+from .config import Settings
+from .extract import NATIVE_THREADS
+from .handlers import Services, router
+from .texts import t
+
+log = logging.getLogger("bot")
+
+
+async def set_commands(bot: Bot) -> None:
+    for lang, code in (("en", None), ("ru", "ru"), ("uz", "uz")):
+        await bot.set_my_commands(
+            [
+                BotCommand(command="start", description=t(lang, "cmd_start")),
+                BotCommand(command="help", description=t(lang, "cmd_help")),
+            ],
+            language_code=code,
+        )
+
+
+async def main() -> None:
+    logging.basicConfig(
+        stream=sys.stdout,
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
+    logging.getLogger("aiogram.event").setLevel(logging.WARNING)
+
+    settings = Settings()
+    wipe_tmp(settings.tmp_dir)
+    settings.cookies_dir.mkdir(parents=True, exist_ok=True)
+
+    log.info(
+        "limits: %s MB, %s s, %s req/min/user, %s concurrent; threads=%s; cookies: %s",
+        settings.max_filesize_mb,
+        settings.max_duration_sec,
+        settings.rate_limit_per_min,
+        settings.max_concurrent_downloads,
+        "yt-dlp" if NATIVE_THREADS else "fallback",
+        [p for p in ("instagram", "x", "threads") if settings.cookie_file(p)] or "none",
+    )
+
+    bot = Bot(settings.bot_token.get_secret_value())
+    dp = Dispatcher(services=Services.from_settings(settings))
+    dp.include_router(router)
+
+    try:
+        me = await bot.get_me()
+        log.info("running as @%s", me.username)
+        await set_commands(bot)
+        await bot.delete_webhook(drop_pending_updates=False)
+        await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
+    finally:
+        await bot.session.close()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

@@ -1,0 +1,155 @@
+# @kochirish_bot: social video downloader for Telegram
+
+Send the bot a link to a public **Instagram**, **X (Twitter)** or **Threads** post and it replies with the video as an MP4.
+Free, no ads, no paid APIs. Bot messages are in Uzbek, Russian and English (picked from the user's Telegram language).
+
+Supported links:
+
+| Platform | Examples |
+|---|---|
+| Instagram | `instagram.com/reel/…`, `/p/…`, `/tv/…` |
+| X | `x.com/<user>/status/<id>`, `twitter.com/<user>/status/<id>` |
+| Threads | `threads.com/@user/post/…`, `threads.net/@user/post/…`, `/t/…` |
+
+Public posts only. Videos must fit Telegram's 50 MB bot upload limit (the bot steps down to a lower quality when it can).
+
+---
+
+## 1. Setup
+
+### Create the bot
+
+1. In Telegram, open **@BotFather**, send `/newbot` and follow the steps (username e.g. `kochirish_bot`).
+2. Copy the token.
+3. **For groups:** in @BotFather send `/setprivacy`, pick your bot, choose **Disable**. Without this the bot cannot see links in group messages. In groups the bot only answers messages that contain a supported link and stays silent otherwise.
+
+### Configure
+
+```bash
+cp .env.example .env
+```
+
+Put the token in `.env`:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `BOT_TOKEN` | – | Token from @BotFather (required) |
+| `MAX_FILESIZE_MB` | 49 | Hard upload cap (Telegram allows 50) |
+| `MAX_DURATION_SEC` | 900 | Longer videos are refused |
+| `RATE_LIMIT_PER_MIN` | 5 | Downloads per Telegram user per minute |
+| `MAX_CONCURRENT_DOWNLOADS` | 3 | Others wait in a queue |
+| `COOKIES_DIR` | `./cookies` | Optional cookie files (see below) |
+| `TMP_DIR` | `./tmp` | Temp downloads, wiped on start and after every request |
+| `ADMIN_ID` | – | Your Telegram user id. If set, you get a message when one platform fails 5 times in a row |
+
+To find your user id, message **@userinfobot**.
+
+### Run locally (Python 3.12, ffmpeg)
+
+Install ffmpeg first (`sudo apt install ffmpeg`, `brew install ffmpeg`, or `winget install ffmpeg` on Windows).
+
+```bash
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+python -m bot.main
+```
+
+On Windows activate with `.venv\Scripts\activate`.
+
+### Run with Docker
+
+```bash
+docker build -t social-dl-bot .
+docker run -d --name social-dl-bot --restart unless-stopped --env-file .env -v ./cookies:/app/cookies social-dl-bot
+```
+
+Logs: `docker logs -f social-dl-bot`.
+
+---
+
+## 2. Instagram cookies (optional)
+
+Instagram often answers "login required", especially for servers in data centers (VPS, Render, Railway…). A home internet connection is blocked much less. If Instagram keeps failing, give the bot a cookies file:
+
+1. **Use a throwaway Instagram account, not your main one.** Instagram can flag or lock accounts whose cookies are used by bots.
+2. Log in to that account in your browser (Chrome or Firefox).
+3. Install a cookies.txt exporter extension, e.g. **"Get cookies.txt LOCALLY"** (Chrome) or **"cookies.txt"** (Firefox). Pick one that works locally and does not upload your cookies anywhere.
+4. Open `instagram.com`, click the extension, export in **Netscape** format.
+5. Save it as `cookies/instagram.txt` and restart the bot.
+
+The same works for X: `cookies/x.txt` (only needed for sensitive or age-restricted posts).
+
+Notes:
+- The bot never asks users for passwords or cookies; this file is for you, the owner, only.
+- `cookies/` and `.env` are in `.gitignore`. Never commit or share them.
+- Cookies expire. If Instagram starts failing again after a few weeks, export a fresh file.
+- When the file is missing, the bot simply tries without it.
+
+---
+
+## 3. Hosting
+
+Long polling needs a process that stays running all the time. Free web hosts that sleep when idle will stop the bot.
+Realistic free options:
+
+- **Your home PC** (best for Instagram). Run the Docker command above; `--restart unless-stopped` brings it back after a reboot.
+- **An always-free VM** (e.g. Oracle Cloud Free Tier, Google Cloud e2-micro). Works well for X and Threads; Instagram may need cookies there.
+
+No public URL, domain or open port is needed.
+
+---
+
+## 4. Maintenance: when a platform stops working
+
+Platforms change often and yt-dlp ships fixes often. **The first fix is always an update:**
+
+```bash
+pip install -U "yt-dlp[default,curl-cffi]"
+```
+
+With Docker, rebuild the image without cache so the newest yt-dlp is installed:
+
+```bash
+docker build --no-cache -t social-dl-bot .
+docker rm -f social-dl-bot
+docker run -d --name social-dl-bot --restart unless-stopped --env-file .env -v ./cookies:/app/cookies social-dl-bot
+```
+
+If `ADMIN_ID` is set, the bot messages you after 5 failures in a row on one platform, which usually means it is time for this update.
+
+**Threads:** the installed yt-dlp has no Threads extractor yet, so the bot uses its own fallback (`bot/threads.py`) that reads the public post page. On startup the log line says `threads=fallback` or `threads=yt-dlp`; once yt-dlp adds a Threads extractor the bot switches to it automatically.
+
+---
+
+## 5. How it works
+
+1. Find the first supported link in the message; tracking parameters (`igsh`, `utm_*`, `s`, `t`, `ref_src`…) are dropped. Only the three platforms' own hosts are ever fetched.
+2. Read the post info without downloading; check the duration.
+3. Pick the best MP4 (H.264 + AAC) under 49 MB, stepping down 1080 → 720 → 480 → 360. If the size is unknown, take 720p or lower and check the real size after downloading.
+4. Download to `tmp/<uuid>/`, merge video + audio with ffmpeg, send as a streamable video with a thumbnail, delete the folder.
+5. The Telegram `file_id` is cached in memory (last 500 posts), so the same link a second time is sent instantly without downloading.
+
+Errors users can see: unsupported link, no video in the post, private / login required, too many requests, too large, download failed. Raw errors are only written to the log.
+
+## 6. Development
+
+```bash
+pytest -q
+```
+
+```
+bot/
+  main.py       entry point, polling, command menu
+  config.py     .env settings
+  handlers.py   /start, /help, link messages, cache, queue
+  detect.py     text -> platform + clean URL
+  extract.py    yt-dlp wrapper, format choice, ffprobe, thumbnail
+  threads.py    Threads fallback extractor
+  errors.py     exceptions -> error codes
+  texts.py      uz / ru / en strings
+  limits.py     rate limit, file_id cache, failure streaks
+  cleanup.py    temp folders
+tests/          detect, Threads parser (HTML fixtures), format choice, handler flow
+```
+
+Download only content you own or have permission to use.
