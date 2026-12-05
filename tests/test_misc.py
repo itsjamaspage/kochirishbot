@@ -4,7 +4,7 @@ import pytest
 
 from bot import errors
 from bot.detect import parse_url
-from bot.extract import choose_format, estimate_size
+from bot.extract import best_image_url, choose_format, estimate_size, x_media, x_photo_url
 from bot.handlers import build_caption
 from bot.limits import FailureStreak, FileIdCache, RateLimiter
 from bot.texts import TEXTS, pick_lang, t
@@ -60,9 +60,9 @@ def test_languages_complete():
     [
         ("ERROR: [Instagram] C1: Requested content is not available, rate-limit reached or login required", errors.RATE_LIMITED),
         ("ERROR: [Instagram] abc: Instagram sent an empty media response. Check if this post is accessible in your browser without being logged-in. Use --cookies", errors.PRIVATE_OR_LOGIN),
-        ("ERROR: [twitter] 123: No video could be found in this tweet", errors.NO_VIDEO),
+        ("ERROR: [twitter] 123: No video could be found in this tweet", errors.NO_MEDIA),
         ("ERROR: [twitter] 123: NSFW tweet requires authentication. Use --cookies", errors.PRIVATE_OR_LOGIN),
-        ("ERROR: [Instagram] x: There is no video in this post", errors.NO_VIDEO),
+        ("ERROR: [Instagram] x: There is no video in this post", errors.NO_MEDIA),
         ("HTTP Error 429: Too Many Requests", errors.RATE_LIMITED),
         ("ERROR: Unsupported URL: https://x.com/home", errors.UNSUPPORTED_URL),
         ("ERROR: something weird happened", errors.EXTRACT_FAILED),
@@ -122,3 +122,32 @@ def test_estimate_from_bitrate():
     assert estimate_size({"tbr": 800}, 100) == 10_000_000
     assert estimate_size({"requested_formats": [{"filesize": 10}, {"filesize_approx": 5}]}, None) == 15
     assert estimate_size({}, None) is None
+
+
+def test_best_image_url_picks_largest():
+    entry = {"thumbnails": [{"url": "s", "width": 320, "height": 400}, {"url": "l", "width": 1080, "height": 1350},
+                            {"url": "m", "width": 640, "height": 800}]}
+    assert best_image_url(entry) == "l"
+    assert best_image_url({"thumbnails": [{"url": "a"}, {"url": "b"}]}) == "b"
+    assert best_image_url({"thumbnail": "t"}) == "t"
+
+
+def test_x_media_and_photo_url():
+    status = {
+        "extended_entities": {"media": [
+            {"type": "photo", "media_url_https": "https://pbs.twimg.com/media/AAA.jpg"},
+            {"type": "video"},
+        ]},
+        "quoted_status": {"extended_entities": {"media": [
+            {"type": "photo", "media_url_https": "https://pbs.twimg.com/media/BBB.png?x=1"}]}},
+    }
+    media = x_media(status)
+    assert [m["type"] for m in media] == ["photo", "video", "photo"]
+    assert x_photo_url(media[0]) == "https://pbs.twimg.com/media/AAA.jpg?name=orig"
+    assert x_photo_url(media[2]) == "https://pbs.twimg.com/media/BBB.png?name=orig"
+
+
+@pytest.mark.parametrize("n, sizes", [(2, [2]), (10, [10]), (11, [6, 5]), (19, [10, 9]), (20, [10, 10])])
+def test_album_split(n, sizes):
+    from bot.handlers import _split
+    assert [len(c) for c in _split(list(range(n)))] == sizes

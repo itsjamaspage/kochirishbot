@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 UNSUPPORTED_URL = "unsupported_url"
-NO_VIDEO = "no_video"
+NO_MEDIA = "no_media"
 PRIVATE_OR_LOGIN = "private_or_login"
 RATE_LIMITED = "rate_limited"
 TOO_LARGE = "too_large"
 EXTRACT_FAILED = "extract_failed"
 
-ERROR_CODES = (UNSUPPORTED_URL, NO_VIDEO, PRIVATE_OR_LOGIN, RATE_LIMITED, TOO_LARGE, EXTRACT_FAILED)
+ERROR_CODES = (UNSUPPORTED_URL, NO_MEDIA, PRIVATE_OR_LOGIN, RATE_LIMITED, TOO_LARGE, EXTRACT_FAILED)
 
 
 class BotError(Exception):
@@ -28,11 +28,11 @@ _RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
         "use --cookies", "--cookies-from-browser", "private", "age-restricted", "nsfw",
         "sensitive", "you need to log", "not authorized", "protected",
     )),
-    (NO_VIDEO, (
+    (NO_MEDIA, (
         "no video", "no media", "there's no video", "there is no video",
         "no video formats found", "does not contain a video",
     )),
-    (UNSUPPORTED_URL, ("unsupported url",)),
+    (UNSUPPORTED_URL, ("unsupported url", "no suitable extractor")),
 )
 
 

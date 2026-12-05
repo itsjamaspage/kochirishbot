@@ -29,7 +29,7 @@ class RateLimiter:
 
 
 class FileIdCache:
-    """{(platform, post_id): (kind, telegram_file_id, caption)}, oldest entries dropped first."""
+    """{(platform, post_id): (caption, ((kind, telegram_file_id), ...))}, oldest entries dropped first."""
 
     def __init__(self, max_size: int = 500):
         self.max_size = max_size

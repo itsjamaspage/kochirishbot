@@ -2,8 +2,8 @@ from pathlib import Path
 
 import pytest
 
-from bot import errors
-from bot.threads import _media_host_ok, parse_threads_html
+from bot.extract import media_host_ok
+from bot.threads import parse_threads_html
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -12,23 +12,39 @@ def load(name: str) -> str:
     return (FIXTURES / name).read_text(encoding="utf-8")
 
 
-def test_parses_main_post_video():
+def test_video_post():
     post = parse_threads_html(load("threads_video_post.html"), "DAbCdEfGhIj")
-    assert post is not None
-    assert post.video_url.startswith("https://scontent.cdninstagram.com/")
-    assert "main_hd.mp4" in post.video_url  # largest entry wins
-    assert (post.width, post.height) == (1080, 1920)
+    assert post is not None and len(post.media) == 1
+    m = post.media[0]
+    assert m.kind == "video" and "main_hd.mp4" in m.url  # largest entry wins
+    assert (m.width, m.height) == (1080, 1920)
     assert post.username == "zuck"
     assert post.caption == "Hello from Threads 🎬"
-    assert post.thumbnail_url and "thumb_DAbCdEfGhIj.jpg" in post.thumbnail_url
 
 
-def test_reply_video_is_not_taken_for_text_post():
-    # The post itself has no video; a reply on the page does. Must be no_video.
+def test_photo_post_takes_full_size_image_not_reply_video():
+    post = parse_threads_html(load("threads_photo_post.html"), "DPhoto12345")
+    assert post is not None and len(post.media) == 1
+    m = post.media[0]
+    assert m.kind == "photo" and m.url.endswith("DPhoto12345_1080.jpg")
+    assert (m.width, m.height) == (1080, 1350)
+
+
+def test_carousel_keeps_order_and_kinds():
+    post = parse_threads_html(load("threads_carousel_post.html"), "DCarousel99")
+    assert post is not None
+    assert [m.kind for m in post.media] == ["photo", "video", "photo"]
+    assert post.media[0].url.endswith("c1_1080.jpg")
+    assert "main_hd.mp4" in post.media[1].url
+    assert post.media[2].url.endswith("c3_1080.jpg")
+
+
+def test_text_only_post_has_no_media():
+    # The post itself has nothing; a reply on the page has a video. Must be None.
     assert parse_threads_html(load("threads_text_post.html"), "DTxtOnly123") is None
 
 
-def test_unknown_code_falls_back_to_first_video():
+def test_unknown_code_falls_back_to_first_post():
     post = parse_threads_html(load("threads_video_post.html"), "DoesNotExist")
     assert post is not None and "main_hd.mp4" in post.video_url
 
@@ -53,14 +69,12 @@ def test_versions_without_dimensions_take_first():
     [
         ("https://scontent.cdninstagram.com/v.mp4", True),
         ("https://video-fra3-1.xx.fbcdn.net/v.mp4", True),
+        ("https://pbs.twimg.com/media/abc.jpg?name=orig", True),
         ("http://scontent.cdninstagram.com/v.mp4", False),
         ("https://cdninstagram.com.evil.net/v.mp4", False),
+        ("https://eviltwimg.com/v.mp4", False),
         ("https://evil.com/v.mp4", False),
     ],
 )
 def test_media_host_allowlist(url, ok):
-    assert _media_host_ok(url) is ok
-
-
-def test_error_codes_exist():
-    assert errors.NO_VIDEO in errors.ERROR_CODES
+    assert media_host_ok(url) is ok

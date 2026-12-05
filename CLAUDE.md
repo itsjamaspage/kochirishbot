@@ -4,7 +4,7 @@ Owner: Jamshid Khakimjonov (GitHub: itsjamaspage)
 
 ## 1. Goal
 
-A free Telegram bot: the user sends a public post link from Instagram, X (Twitter) or Threads, the bot replies with the video as an MP4 in the chat.
+A free Telegram bot: the user sends a public post link from Instagram, X (Twitter) or Threads, the bot replies with the post's videos (MP4) and photos in the chat.
 
 No ads, no paid APIs, no web site. Total running cost: $0.
 
@@ -12,9 +12,10 @@ No ads, no paid APIs, no web site. Total running cost: $0.
 
 In scope (v1):
 
-- Instagram: reels, post videos (`/reel/`, `/p/`, `/tv/`)
-- X: tweet videos and GIFs (`x.com/.../status/...`, `twitter.com/.../status/...`)
-- Threads: post videos (`threads.net` and `threads.com`, `/@user/post/...` and `/t/...`)
+- Instagram: reels, post videos, photos and carousels (`/reel/`, `/p/`, `/tv/`)
+- X: tweet videos, GIFs and photos (`x.com/.../status/...`, `twitter.com/.../status/...`)
+- Threads: post videos, photos and carousels (`threads.net` and `threads.com`, `/@user/post/...` and `/t/...`)
+- Several items (carousel, multi-photo tweet) are sent as Telegram albums of up to 10; max 20 items per post
 - Private chat with the bot: send a link, get the video
 - Works in groups too: the bot answers only messages that contain a supported link
 - Bot messages in Uzbek, Russian and English
@@ -24,7 +25,6 @@ Out of scope (v1):
 - Private accounts, stories, DMs, live streams
 - Bulk / profile scraping
 - Database, user accounts, payments, admin panel
-- Photos and carousels (maybe v2)
 - Inline mode
 
 Rules:
@@ -149,7 +149,7 @@ python -c "import yt_dlp; print([e.IE_NAME for e in yt_dlp.extractor.gen_extract
   2. Find the embedded JSON in the HTML (`<script type="application/json" data-sjs>` blocks) and locate the object that contains `video_versions`.
   3. Take the best entry in `video_versions`; also read caption, username and thumbnail (`image_versions2`).
   4. Stream the MP4 URL to disk, enforcing the size limit while downloading.
-  5. No `video_versions` found: return `no_video`.
+  5. No `video_versions` or images found: return `no_media`. Carousels: one item per `carousel_media` entry.
 - Same return shape as `extract.py`, so `handlers.py` does not care which path ran.
 - The page structure changes often. Write the parser defensively (recursive key search, not fixed paths) and test it against a saved HTML fixture.
 
@@ -170,7 +170,7 @@ Internal codes, each with a text in `texts.py` in all three languages:
 | Code | When |
 |---|---|
 | `unsupported_url` | Not an Instagram / X / Threads post link |
-| `no_video` | Post exists but has no video |
+| `no_media` | Post exists but has no video or photo |
 | `private_or_login` | Platform demands login, or the account is private |
 | `rate_limited` | The platform blocked us, or the user hit the bot's own limit |
 | `too_large` | No format fits under 49 MB, or over `MAX_DURATION_SEC` |
@@ -269,6 +269,5 @@ Do not pin yt-dlp to an exact version. Use `yt-dlp[default,curl-cffi]>=<current 
 
 - Local Bot API server to raise the upload limit to 2 GB
 - TikTok / YouTube Shorts
-- Photo and carousel support
 - Audio-only (MP3) button
 - Usage stats for the owner

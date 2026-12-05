@@ -11,20 +11,21 @@ from aiogram import Bot, F, Router
 from aiogram.enums import ChatType
 from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
 from aiogram.filters import Command, CommandStart
-from aiogram.types import FSInputFile, Message, ReplyParameters
+from aiogram.types import FSInputFile, InputMediaPhoto, InputMediaVideo, Message, ReplyParameters
 from aiogram.utils.chat_action import ChatActionSender
 
 from . import errors
 from .cleanup import new_workdir, remove
 from .config import Settings
 from .detect import Link, find_link
-from .extract import VideoResult, fetch_video
+from .extract import MediaItem, MediaResult, fetch_media
 from .limits import FailureStreak, FileIdCache, RateLimiter
 from .texts import pick_lang, t
 
 log = logging.getLogger(__name__)
 
 CAPTION_MAX = 200
+ALBUM_MAX = 10  # Telegram media groups hold 2-10 items
 UPLOAD_TIMEOUT = 300  # seconds; a 49 MB upload on a home line can be slow
 
 
@@ -74,39 +75,83 @@ async def cmd_help(message: Message, services: Services) -> None:
     await message.reply(t(_lang(message), "help", limit=services.settings.max_filesize_mb))
 
 
-async def _send_cached(bot: Bot, message: Message, kind: str, file_id: str, caption: str) -> None:
-    reply = ReplyParameters(message_id=message.message_id, allow_sending_without_reply=True)
-    if kind == "animation":
-        await bot.send_animation(message.chat.id, file_id, caption=caption, reply_parameters=reply)
-    elif kind == "document":
-        await bot.send_document(message.chat.id, file_id, caption=caption, reply_parameters=reply)
-    else:
-        await bot.send_video(
-            message.chat.id, file_id, caption=caption, supports_streaming=True, reply_parameters=reply
-        )
+# A "source" is either a freshly downloaded MediaItem or a cached (kind, file_id).
+Source = MediaItem | tuple[str, str]
 
 
-async def _send_result(bot: Bot, message: Message, result: VideoResult, caption: str) -> tuple[str, str]:
-    sent = await bot.send_video(
-        chat_id=message.chat.id,
-        video=FSInputFile(result.path, filename="video.mp4"),
-        caption=caption,
-        supports_streaming=True,
-        width=result.width,
-        height=result.height,
-        duration=result.duration,
-        thumbnail=FSInputFile(result.thumbnail) if result.thumbnail else None,
-        reply_parameters=ReplyParameters(message_id=message.message_id, allow_sending_without_reply=True),
-        request_timeout=UPLOAD_TIMEOUT,
-    )
+def _file_of(msg: Message) -> tuple[str, str]:
+    if msg.photo:
+        return "photo", msg.photo[-1].file_id
+    if msg.video:
+        return "video", msg.video.file_id
     # Telegram may store silent clips as animations; remember what it made.
-    if sent.video:
-        return "video", sent.video.file_id
-    if sent.animation:
-        return "animation", sent.animation.file_id
-    if sent.document:
-        return "document", sent.document.file_id
+    if msg.animation:
+        return "animation", msg.animation.file_id
+    if msg.document:
+        return "document", msg.document.file_id
     raise errors.BotError(errors.EXTRACT_FAILED, "Telegram returned no media")
+
+
+def _split(items: list, size: int = ALBUM_MAX) -> list[list]:
+    """Even chunks of at most `size`, so no album is left with a single item."""
+    n = -(-len(items) // size)
+    base, extra = divmod(len(items), n)
+    out, i = [], 0
+    for k in range(n):
+        step = base + (1 if k < extra else 0)
+        out.append(items[i:i + step])
+        i += step
+    return out
+
+
+def _input_media(src: Source, caption: str | None):
+    if isinstance(src, MediaItem):
+        if src.kind == "photo":
+            return InputMediaPhoto(media=FSInputFile(src.path), caption=caption)
+        return InputMediaVideo(
+            media=FSInputFile(src.path, filename=f"{src.path.stem}.mp4"), caption=caption,
+            width=src.width, height=src.height, duration=src.duration, supports_streaming=True,
+            thumbnail=FSInputFile(src.thumbnail) if src.thumbnail else None,
+        )
+    kind, file_id = src
+    if kind == "photo":
+        return InputMediaPhoto(media=file_id, caption=caption)
+    return InputMediaVideo(media=file_id, caption=caption, supports_streaming=True)
+
+
+async def _send_one(bot: Bot, chat_id: int, src: Source, caption: str, reply: ReplyParameters) -> Message:
+    common = dict(chat_id=chat_id, caption=caption, reply_parameters=reply, request_timeout=UPLOAD_TIMEOUT)
+    if isinstance(src, MediaItem):
+        if src.kind == "photo":
+            return await bot.send_photo(photo=FSInputFile(src.path), **common)
+        return await bot.send_video(
+            video=FSInputFile(src.path, filename="video.mp4"), supports_streaming=True,
+            width=src.width, height=src.height, duration=src.duration,
+            thumbnail=FSInputFile(src.thumbnail) if src.thumbnail else None, **common,
+        )
+    kind, file_id = src
+    if kind == "photo":
+        return await bot.send_photo(photo=file_id, **common)
+    if kind == "animation":
+        return await bot.send_animation(animation=file_id, **common)
+    if kind == "document":
+        return await bot.send_document(document=file_id, **common)
+    return await bot.send_video(video=file_id, supports_streaming=True, **common)
+
+
+async def send_media(bot: Bot, message: Message, sources: list[Source], caption: str) -> list[tuple[str, str]]:
+    """Send one item, or albums of up to 10, as a reply. Returns (kind, file_id) per item."""
+    reply = ReplyParameters(message_id=message.message_id, allow_sending_without_reply=True)
+    if len(sources) == 1:
+        return [_file_of(await _send_one(bot, message.chat.id, sources[0], caption, reply))]
+    sent: list[tuple[str, str]] = []
+    for n, chunk in enumerate(_split(sources)):
+        media = [_input_media(src, caption if n == 0 and i == 0 else None) for i, src in enumerate(chunk)]
+        msgs = await bot.send_media_group(
+            chat_id=message.chat.id, media=media, reply_parameters=reply, request_timeout=UPLOAD_TIMEOUT
+        )
+        sent.extend(_file_of(m) for m in msgs)
+    return sent
 
 
 async def _notify_admin(bot: Bot, services: Services, platform: str) -> None:
@@ -135,9 +180,9 @@ async def on_message(message: Message, bot: Bot, services: Services) -> None:
 
     cached = services.cache.get(key)
     if cached:
-        kind, file_id, caption = cached
+        caption, files = cached
         try:
-            await _send_cached(bot, message, kind, file_id, caption)
+            await send_media(bot, message, list(files), caption)
             log.info("cache hit %s %s user=%s", link.platform, link.post_id, user_id)
             return
         except TelegramBadRequest:
@@ -161,13 +206,13 @@ async def on_message(message: Message, bot: Bot, services: Services) -> None:
                 with suppress(TelegramBadRequest):
                     await status.edit_text(t(lang, "downloading"))
             workdir = new_workdir(services.settings.tmp_dir)
-            async with ChatActionSender.upload_video(bot=bot, chat_id=message.chat.id):
-                result = await asyncio.to_thread(fetch_video, link, workdir, services.settings)
+            async with ChatActionSender.upload_document(bot=bot, chat_id=message.chat.id):
+                result: MediaResult = await asyncio.to_thread(fetch_media, link, workdir, services.settings)
                 caption = build_caption(result.author, link)
-                kind, file_id = await _send_result(bot, message, result, caption)
-        services.cache.put(key, (kind, file_id, caption))
+                files = await send_media(bot, message, list(result.items), caption)
+        services.cache.put(key, (caption, tuple(files)))
         services.streak.success(link.platform)
-        log.info("sent %s %s (%s)", link.platform, link.post_id, kind)
+        log.info("sent %s %s: %s", link.platform, link.post_id, ",".join(k for k, _ in files))
         with suppress(TelegramBadRequest):
             await status.delete()
     except Exception as exc:

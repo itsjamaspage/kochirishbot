@@ -1,6 +1,6 @@
 # @kochirish_bot: social video downloader for Telegram
 
-Send the bot a link to a public **Instagram**, **X (Twitter)** or **Threads** post and it replies with the video as an MP4.
+Send the bot a link to a public **Instagram**, **X (Twitter)** or **Threads** post and it replies with the post's **videos and photos**: a single video or photo as is, carousels and multi-photo tweets as a Telegram album (up to 20 items).
 Free, no ads, no paid APIs. Bot messages are in Uzbek, Russian and English (picked from the user's Telegram language).
 
 Supported links:
@@ -11,7 +11,7 @@ Supported links:
 | X | `x.com/<user>/status/<id>`, `twitter.com/<user>/status/<id>` |
 | Threads | `threads.com/@user/post/…`, `threads.net/@user/post/…`, `/t/…` |
 
-Public posts only. Videos must fit Telegram's 50 MB bot upload limit (the bot steps down to a lower quality when it can).
+Public posts only. Each video must fit Telegram's 50 MB bot upload limit (the bot steps down to a lower quality when it can). Photos are sent in full size; anything over Telegram's 10 MB photo limit, or in a format Telegram can't show (e.g. WebP), is converted to JPEG.
 
 ---
 
@@ -124,12 +124,13 @@ If `ADMIN_ID` is set, the bot messages you after 5 failures in a row on one plat
 ## 5. How it works
 
 1. Find the first supported link in the message; tracking parameters (`igsh`, `utm_*`, `s`, `t`, `ref_src`…) are dropped. Only the three platforms' own hosts are ever fetched.
-2. Read the post info without downloading; check the duration.
-3. Pick the best MP4 (H.264 + AAC) under 49 MB, stepping down 1080 → 720 → 480 → 360. If the size is unknown, take 720p or lower and check the real size after downloading.
-4. Download to `tmp/<uuid>/`, merge video + audio with ffmpeg, send as a streamable video with a thumbnail, delete the folder.
-5. The Telegram `file_id` is cached in memory (last 500 posts), so the same link a second time is sent instantly without downloading.
+2. Read the post info without downloading: every video and photo of the post, in order; check video durations.
+3. For each video pick the best MP4 (H.264 + AAC) under 49 MB, stepping down 1080 → 720 → 480 → 360. If the size is unknown, take 720p or lower and check the real size after downloading. Photos are taken at the largest size offered.
+4. Download to `tmp/<uuid>/`, merge video + audio with ffmpeg, then send: one item as a video or photo, several as albums (Telegram allows 10 per album; 11–20 items are split evenly into two). Delete the folder.
+   X photos: yt-dlp skips them, so the bot reads them from the same tweet data yt-dlp already fetched (one request per tweet). Media files are only downloaded from the platforms' own CDNs, and yt-dlp is restricted to the platform's own extractor, so a tweet that just links to another site is never followed.
+5. The Telegram `file_id`s are cached in memory (last 500 posts), so the same link a second time is sent instantly without downloading.
 
-Errors users can see: unsupported link, no video in the post, private / login required, too many requests, too large, download failed. Raw errors are only written to the log.
+Errors users can see: unsupported link, no video or photo in the post, private / login required, too many requests, too large, download failed. Raw errors are only written to the log.
 
 ## 6. Development
 
@@ -143,13 +144,13 @@ bot/
   config.py     .env settings
   handlers.py   /start, /help, link messages, cache, queue
   detect.py     text -> platform + clean URL
-  extract.py    yt-dlp wrapper, format choice, ffprobe, thumbnail
+  extract.py    yt-dlp wrapper, format choice, X photos, photo/video files
   threads.py    Threads fallback extractor
   errors.py     exceptions -> error codes
   texts.py      uz / ru / en strings
   limits.py     rate limit, file_id cache, failure streaks
   cleanup.py    temp folders
-tests/          detect, Threads parser (HTML fixtures), format choice, handler flow
+tests/          detect, Threads parser (HTML fixtures: video, photo, carousel, text-only), format choice, X media, albums, handler flow
 ```
 
 Download only content you own or have permission to use.

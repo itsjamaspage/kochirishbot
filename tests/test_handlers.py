@@ -6,12 +6,14 @@ import itertools
 
 import pytest
 from aiogram import Bot
-from aiogram.methods import DeleteMessage, EditMessageText, SendChatAction, SendMessage, SendVideo
-from aiogram.types import Chat, Message, User, Video
+from aiogram.methods import (
+    DeleteMessage, EditMessageText, SendChatAction, SendMediaGroup, SendMessage, SendPhoto, SendVideo,
+)
+from aiogram.types import Chat, InputMediaPhoto, InputMediaVideo, Message, PhotoSize, User, Video
 
 from bot import errors, handlers
 from bot.config import Settings
-from bot.extract import VideoResult
+from bot.extract import MediaItem, MediaResult
 from bot.handlers import Services, on_message
 
 TOKEN = "123456:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghi"
@@ -25,15 +27,25 @@ class FakeBot(Bot):
 
     async def __call__(self, method, request_timeout=None):
         self.calls.append(method)
-        if isinstance(method, (SendMessage, SendVideo)):
-            msg = Message(
-                message_id=next(_ids), date=dt.datetime.now(), chat=Chat(id=method.chat_id, type="private"),
-                text=getattr(method, "text", None),
-                video=Video(file_id="FILE_ID", file_unique_id="u", width=1, height=1, duration=1)
-                if isinstance(method, SendVideo) else None,
-            )
-            return msg.as_(self)
+        if isinstance(method, SendMediaGroup):
+            return [self._msg(method.chat_id, "photo" if isinstance(m, InputMediaPhoto) else "video")
+                    for m in method.media]
+        if isinstance(method, SendPhoto):
+            return self._msg(method.chat_id, "photo")
+        if isinstance(method, SendVideo):
+            return self._msg(method.chat_id, "video")
+        if isinstance(method, SendMessage):
+            return self._msg(method.chat_id, None, text=method.text)
         return True
+
+    def _msg(self, chat_id, kind, text=None):
+        n = next(_ids)
+        return Message(
+            message_id=n, date=dt.datetime.now(), chat=Chat(id=chat_id, type="private"), text=text,
+            video=Video(file_id=f"VID{n}", file_unique_id="u", width=1, height=1, duration=1) if kind == "video" else None,
+            photo=[PhotoSize(file_id=f"small{n}", file_unique_id="s", width=90, height=90),
+                   PhotoSize(file_id=f"PHO{n}", file_unique_id="p", width=1080, height=1080)] if kind == "photo" else None,
+        ).as_(self)
 
     def of(self, kind):
         return [c for c in self.calls if isinstance(c, kind)]
@@ -58,12 +70,15 @@ def run(coro):
     return asyncio.run(coro)
 
 
-def fake_fetch_ok(calls):
+def fake_fetch_ok(calls, kinds=("video",)):
     def fetch(link, workdir, settings):
         calls.append(link)
-        p = workdir / "video.mp4"
-        p.write_bytes(b"\0" * 10)
-        return VideoResult(path=p, author="@nasa", width=1280, height=720, duration=6)
+        items = []
+        for i, kind in enumerate(kinds):
+            p = workdir / (f"item{i}.mp4" if kind == "video" else f"item{i}.jpg")
+            p.write_bytes(b"\0" * 10)
+            items.append(MediaItem(kind=kind, path=p, width=1280, height=720, duration=6 if kind == "video" else None))
+        return MediaResult(items=items, author="@nasa")
     return fetch
 
 
@@ -82,7 +97,7 @@ def test_group_unsupported_is_silent(services):
 
 def test_success_then_cache_hit(services, monkeypatch):
     fetched = []
-    monkeypatch.setattr(handlers, "fetch_video", fake_fetch_ok(fetched))
+    monkeypatch.setattr(handlers, "fetch_media", fake_fetch_ok(fetched))
     bot = FakeBot()
     url = "https://x.com/NASA/status/1790000000000000000?s=20"
     run(on_message(make_message(bot, url, chat_type="group"), bot, services))
@@ -99,7 +114,7 @@ def test_success_then_cache_hit(services, monkeypatch):
     bot2 = FakeBot()
     run(on_message(make_message(bot2, url), bot2, services))
     assert len(fetched) == 1  # no second download
-    assert bot2.of(SendVideo)[0].video == "FILE_ID"
+    assert bot2.of(SendVideo)[0].video.startswith("VID")  # resent by file_id
     assert not bot2.of(SendChatAction)
 
 
@@ -107,7 +122,7 @@ def test_error_edits_status_and_cleans(services, monkeypatch):
     def fetch(link, workdir, settings):
         (workdir / "video.mp4.part").write_bytes(b"x")
         raise errors.BotError(errors.PRIVATE_OR_LOGIN, "login required")
-    monkeypatch.setattr(handlers, "fetch_video", fetch)
+    monkeypatch.setattr(handlers, "fetch_media", fetch)
     bot = FakeBot()
     run(on_message(make_message(bot, "https://www.instagram.com/reel/C1a2B3c4D5e/", lang="ru"), bot, services))
     edits = bot.of(EditMessageText)
@@ -119,15 +134,15 @@ def test_error_edits_status_and_cleans(services, monkeypatch):
 def test_raw_exception_never_reaches_user(services, monkeypatch):
     def fetch(link, workdir, settings):
         raise RuntimeError("Traceback secret /home/path")
-    monkeypatch.setattr(handlers, "fetch_video", fetch)
+    monkeypatch.setattr(handlers, "fetch_media", fetch)
     bot = FakeBot()
     run(on_message(make_message(bot, "https://www.threads.net/t/DAbCdEfGhIj", lang="uz"), bot, services))
     text = bot.of(EditMessageText)[0].text
-    assert "secret" not in text and text.startswith("Videoni yuklab")
+    assert "secret" not in text and text.startswith("Yuklab bo")
 
 
 def test_user_rate_limit(services, monkeypatch):
-    monkeypatch.setattr(handlers, "fetch_video", fake_fetch_ok([]))
+    monkeypatch.setattr(handlers, "fetch_media", fake_fetch_ok([]))
     bot = FakeBot()
     for i in range(4):
         run(on_message(make_message(bot, f"https://x.com/a/status/{i + 1}"), bot, services))
@@ -139,9 +154,43 @@ def test_admin_alert_after_five_failures(services, monkeypatch):
     services.settings.admin_id = 777
     services.settings.rate_limit_per_min = 0
     services.rate.limit = 0
-    monkeypatch.setattr(handlers, "fetch_video", lambda *a: (_ for _ in ()).throw(RuntimeError("boom")))
+    monkeypatch.setattr(handlers, "fetch_media", lambda *a: (_ for _ in ()).throw(RuntimeError("boom")))
     bot = FakeBot()
     for i in range(5):
         run(on_message(make_message(bot, f"https://x.com/a/status/{i + 1}"), bot, services))
     alerts = [m for m in bot.of(SendMessage) if m.chat_id == 777]
     assert len(alerts) == 1 and "yt-dlp" in alerts[0].text
+
+
+def test_single_photo(services, monkeypatch):
+    monkeypatch.setattr(handlers, "fetch_media", fake_fetch_ok([], kinds=("photo",)))
+    bot = FakeBot()
+    run(on_message(make_message(bot, "https://www.instagram.com/p/Cx-Y_z12345/"), bot, services))
+    photos = bot.of(SendPhoto)
+    assert len(photos) == 1 and not bot.of(SendVideo) and not bot.of(SendMediaGroup)
+    assert photos[0].caption.startswith("@nasa · Instagram")
+    assert list(services.settings.tmp_dir.iterdir()) == []
+
+
+def test_carousel_album_and_cached_album(services, monkeypatch):
+    fetched = []
+    kinds = ("photo", "video", "photo") + ("photo",) * 9  # 12 items -> two albums of 6
+    monkeypatch.setattr(handlers, "fetch_media", fake_fetch_ok(fetched, kinds=kinds))
+    bot = FakeBot()
+    url = "https://www.threads.net/@zuck/post/DCarousel99"
+    run(on_message(make_message(bot, url), bot, services))
+    groups = bot.of(SendMediaGroup)
+    assert [len(g.media) for g in groups] == [6, 6]
+    first = groups[0].media
+    assert isinstance(first[0], InputMediaPhoto) and isinstance(first[1], InputMediaVideo)
+    assert first[1].supports_streaming and first[1].duration == 6
+    assert first[0].caption.startswith("@nasa · Threads")
+    assert all(m.caption is None for g in groups for m in g.media[1:]) and groups[1].media[0].caption is None
+    assert list(services.settings.tmp_dir.iterdir()) == []
+
+    bot2 = FakeBot()
+    run(on_message(make_message(bot2, url), bot2, services))
+    assert len(fetched) == 1
+    again = bot2.of(SendMediaGroup)
+    assert [len(g.media) for g in again] == [6, 6]
+    assert again[0].media[0].media.startswith("PHO") and again[0].media[1].media.startswith("VID")
