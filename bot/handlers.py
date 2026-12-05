@@ -17,7 +17,7 @@ from aiogram.utils.chat_action import ChatActionSender
 from . import errors
 from .cleanup import new_workdir, remove
 from .config import Settings
-from .detect import Link, find_link
+from .detect import Link, find_link, resolve_link
 from .extract import MediaItem, MediaResult, fetch_media
 from .limits import FailureStreak, FileIdCache, RateLimiter
 from .texts import pick_lang, t
@@ -169,13 +169,32 @@ async def _notify_admin(bot: Bot, services: Services, platform: str) -> None:
 @router.message(F.text | F.caption)
 async def on_message(message: Message, bot: Bot, services: Services) -> None:
     lang = _lang(message)
+    private = message.chat.type == ChatType.PRIVATE
     link = find_link(message.text or message.caption)
     if link is None:
-        if message.chat.type == ChatType.PRIVATE:
+        if private:
             await message.reply(t(lang, "unsupported_url"))
         return  # groups: stay silent
 
     user_id = message.from_user.id if message.from_user else message.chat.id
+    charged = False
+    if link.needs_resolve:
+        # Short / share link: one or more requests to find the real post, so it
+        # counts against the user's limit like a download.
+        if not services.rate.allow(user_id):
+            if private:
+                await message.reply(t(lang, "rate_limited"))
+            return
+        charged = True
+        resolved = await asyncio.to_thread(resolve_link, link)
+        if resolved is None:
+            log.info("could not resolve %s", link.url)
+            if private:
+                await message.reply(t(lang, "unsupported_url"))
+            return  # groups: a t.co link to some article is not for us
+        log.info("resolved %s -> %s", link.url, resolved.url)
+        link = resolved
+
     key = (link.platform, link.post_id)
 
     cached = services.cache.get(key)
@@ -189,7 +208,7 @@ async def on_message(message: Message, bot: Bot, services: Services) -> None:
             log.warning("cached file_id rejected for %s, downloading again", key)
             services.cache.discard(key)
 
-    if not services.rate.allow(user_id):
+    if not charged and not services.rate.allow(user_id):
         await message.reply(t(lang, "rate_limited"))
         return
 

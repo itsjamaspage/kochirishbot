@@ -7,9 +7,11 @@ Supported links:
 
 | Platform | Examples |
 |---|---|
-| Instagram | `instagram.com/reel/…`, `/p/…`, `/tv/…` |
-| X | `x.com/<user>/status/<id>`, `twitter.com/<user>/status/<id>` |
-| Threads | `threads.com/@user/post/…`, `threads.net/@user/post/…`, `/t/…` |
+| Instagram | `instagram.com/reel/…`, `/p/…`, `/tv/…`, `/share/…` |
+| X | `x.com/<user>/status/<id>`, `twitter.com/…`, `mobile.twitter.com/…`, `/i/status/<id>`, `/i/web/status/<id>`, mirrors `fxtwitter.com`, `vxtwitter.com`, `fixupx.com`, and `t.co/…` short links |
+| Threads | `threads.com/@user/post/…`, `threads.net/@user/post/…`, `/t/…`, `/share/…` |
+
+Short and share links (`t.co/…`, `/share/…`) are opened to find the real post: at most 3 redirects within 10 seconds, and every hop must stay on one of the hosts above, so the bot never visits any other site.
 
 Public posts only. Each video must fit Telegram's 50 MB bot upload limit (the bot steps down to a lower quality when it can). Photos are sent in full size; anything over Telegram's 10 MB photo limit, or in a format Telegram can't show (e.g. WebP), is converted to JPEG.
 

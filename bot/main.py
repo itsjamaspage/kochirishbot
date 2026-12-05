@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import shutil
 import sys
 
 from aiogram import Bot, Dispatcher
@@ -29,6 +30,19 @@ async def set_commands(bot: Bot) -> None:
         )
 
 
+def check_ffmpeg() -> bool:
+    missing = [tool for tool in ("ffmpeg", "ffprobe") if shutil.which(tool) is None]
+    if not missing:
+        return True
+    log.error(
+        "%s not found on PATH. Videos need it to join picture and sound.\n"
+        "  Windows: winget install ffmpeg, then CLOSE this window and open a new one.\n"
+        "  Linux:   sudo apt install ffmpeg      macOS: brew install ffmpeg",
+        " and ".join(missing),
+    )
+    return False
+
+
 async def main() -> None:
     logging.basicConfig(
         stream=sys.stdout,
@@ -36,6 +50,9 @@ async def main() -> None:
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
     logging.getLogger("aiogram.event").setLevel(logging.WARNING)
+
+    if not check_ffmpeg():
+        sys.exit(1)
 
     settings = Settings()
     wipe_tmp(settings.tmp_dir)

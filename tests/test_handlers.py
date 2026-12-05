@@ -194,3 +194,28 @@ def test_carousel_album_and_cached_album(services, monkeypatch):
     again = bot2.of(SendMediaGroup)
     assert [len(g.media) for g in again] == [6, 6]
     assert again[0].media[0].media.startswith("PHO") and again[0].media[1].media.startswith("VID")
+
+
+def test_share_link_resolved_then_downloaded(services, monkeypatch):
+    from bot.detect import parse_url
+    fetched = []
+    monkeypatch.setattr(handlers, "fetch_media", fake_fetch_ok(fetched))
+    monkeypatch.setattr(handlers, "resolve_link",
+                        lambda link: parse_url("https://www.threads.com/@zuck/post/DAbCdEfGhIj"))
+    bot = FakeBot()
+    run(on_message(make_message(bot, "https://www.threads.com/share/F7leQVaV-"), bot, services))
+    assert fetched and fetched[0].post_id == "DAbCdEfGhIj"
+    assert bot.of(SendVideo)[0].caption.endswith("https://www.threads.com/@zuck/post/DAbCdEfGhIj")
+    # one rate-limit slot for resolve + download, not two
+    assert len(services.rate._hits[42]) == 1
+
+
+@pytest.mark.parametrize("chat_type, replies", [("private", 1), ("supergroup", 0)])
+def test_unresolvable_short_link(services, monkeypatch, chat_type, replies):
+    monkeypatch.setattr(handlers, "resolve_link", lambda link: None)
+    monkeypatch.setattr(handlers, "fetch_media", lambda *a: pytest.fail("must not download"))
+    bot = FakeBot()
+    run(on_message(make_message(bot, "see https://t.co/AbC123xyZ", chat_type=chat_type), bot, services))
+    assert len(bot.of(SendMessage)) == replies
+    if replies:
+        assert "not supported" in bot.of(SendMessage)[0].text
