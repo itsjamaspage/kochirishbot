@@ -12,7 +12,7 @@ from aiogram.types import BotCommand
 
 from .cleanup import wipe_tmp
 from .config import Settings
-from .extract import NATIVE_THREADS
+from .extract import NATIVE_THREADS, js_runtimes
 from .handlers import Services, router
 from .texts import t
 
@@ -53,19 +53,25 @@ async def main() -> None:
 
     if not check_ffmpeg():
         sys.exit(1)
+    if not js_runtimes():
+        log.warning(
+            "No JavaScript runtime found: many YouTube videos will fail. "
+            'Run: pip install -U "yt-dlp[default,curl-cffi,deno]"'
+        )
 
     settings = Settings()
     wipe_tmp(settings.tmp_dir)
     settings.cookies_dir.mkdir(parents=True, exist_ok=True)
 
     log.info(
-        "limits: %s MB, %s s, %s req/min/user, %s concurrent; threads=%s; cookies: %s",
+        "limits: %s MB, %s s, %s req/min/user, %s concurrent; threads=%s; youtube js=%s; cookies: %s",
         settings.max_filesize_mb,
         settings.max_duration_sec,
         settings.rate_limit_per_min,
         settings.max_concurrent_downloads,
         "yt-dlp" if NATIVE_THREADS else "fallback",
-        [p for p in ("instagram", "x", "threads") if settings.cookie_file(p)] or "none",
+        ",".join(js_runtimes()) or "none",
+        [p for p in ("instagram", "x", "threads", "youtube") if settings.cookie_file(p)] or "none",
     )
 
     bot = Bot(settings.bot_token.get_secret_value())

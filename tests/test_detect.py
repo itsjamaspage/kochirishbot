@@ -1,6 +1,6 @@
 import pytest
 
-from bot.detect import INSTAGRAM, THREADS, X, find_link, parse_url
+from bot.detect import INSTAGRAM, THREADS, X, YOUTUBE, find_link, parse_url
 
 
 @pytest.mark.parametrize(
@@ -59,7 +59,6 @@ def test_valid(raw, platform, clean, post_id):
         "https://user:pass@x.com/NASA/status/1790000000000000000",
         "https://x.com:8443/NASA/status/1790000000000000000",
         "https://api.x.com/NASA/status/1790000000000000000",
-        "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
         "https://www.tiktok.com/@user/video/123",
         # right host, not a post
         "https://www.instagram.com/",
@@ -291,3 +290,61 @@ def test_host_allowed():
     assert host_allowed("https://vxtwitter.com/x")
     assert not host_allowed("https://www.t.co/x") and not host_allowed("https://evil.com/")
     assert not host_allowed("ftp://x.com/") and not host_allowed("https://x.com:444/")
+
+
+# --------------------------------------------------------------------------- YouTube
+
+W = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+S = "https://www.youtube.com/shorts/dQw4w9WgXcQ"
+
+
+@pytest.mark.parametrize(
+    "raw, clean",
+    [
+        ("https://www.youtube.com/watch?v=dQw4w9WgXcQ", W),
+        ("https://youtube.com/watch?v=dQw4w9WgXcQ&list=PL123&index=2&t=42s&si=abc", W),
+        ("https://m.youtube.com/watch?feature=share&v=dQw4w9WgXcQ", W),
+        ("https://music.youtube.com/watch?v=dQw4w9WgXcQ&si=x", W),
+        ("http://www.youtube.com/watch/?v=dQw4w9WgXcQ", W),
+        ("https://youtu.be/dQw4w9WgXcQ?si=TrAcKiNg&t=10", W),
+        ("https://www.youtube.com/shorts/dQw4w9WgXcQ?feature=share", S),
+        ("https://youtube.com/shorts/dQw4w9WgXcQ/", S),
+        ("https://www.youtube.com/live/dQw4w9WgXcQ?si=x", W),
+        ("https://www.youtube.com/embed/dQw4w9WgXcQ", W),
+        ("https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?start=3", W),
+        ("https://www.youtube.com/v/dQw4w9WgXcQ", W),
+    ],
+)
+def test_youtube_valid(raw, clean):
+    link = parse_url(raw)
+    assert link and link.platform == YOUTUBE and link.url == clean and link.post_id == "dQw4w9WgXcQ"
+    assert not link.needs_resolve and link.platform_name == "YouTube"
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "https://www.youtube.com/",
+        "https://www.youtube.com/watch",
+        "https://www.youtube.com/watch?v=short",
+        "https://www.youtube.com/watch?v=dQw4w9WgXcQX",  # 12 chars
+        "https://www.youtube.com/watch?list=PL123",
+        "https://www.youtube.com/playlist?list=PL123",
+        "https://www.youtube.com/@NASA",
+        "https://www.youtube.com/channel/UC_x5XG1OV2P6uZZ5FSM9Ttw",
+        "https://www.youtube.com/results?search_query=cats",
+        "https://youtu.be/",
+        "https://youtu.be/dQw4w9WgXcQ/extra",
+        "https://www.youtube.com.evil.com/watch?v=dQw4w9WgXcQ",
+        "https://music.instagram.com/reel/C1a2B3c4D5e/",
+        "https://gaming.youtube.com/watch?v=dQw4w9WgXcQ",
+    ],
+)
+def test_youtube_invalid(raw):
+    assert parse_url(raw) is None
+
+
+def test_tco_to_youtube_resolves_without_fetching_youtube():
+    net = FakeNet({TCO.url: Hop(301, "https://youtu.be/dQw4w9WgXcQ")})
+    assert resolve_link(TCO, net.fetch, net.clock).url == W
+    assert len(net.requested) == 1

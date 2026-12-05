@@ -72,7 +72,11 @@ async def cmd_start(message: Message) -> None:
 
 @router.message(Command("help"))
 async def cmd_help(message: Message, services: Services) -> None:
-    await message.reply(t(_lang(message), "help", limit=services.settings.max_filesize_mb))
+    await message.reply(t(
+        _lang(message), "help",
+        limit=services.settings.max_filesize_mb,
+        minutes=services.settings.max_duration_sec // 60,
+    ))
 
 
 # A "source" is either a freshly downloaded MediaItem or a cached (kind, file_id).

@@ -50,7 +50,9 @@ def test_languages_complete():
     for code in errors.ERROR_CODES:
         assert code in keys
     for lang in ("uz", "ru", "en"):
-        assert "Instagram" in t(lang, "start") and "49" in t(lang, "help", limit=49)
+        assert "YouTube" in t(lang, "start") and "YouTube" in t(lang, "unsupported_url")
+        help_text = t(lang, "help", limit=49, minutes=15)
+        assert "49" in help_text and "15" in help_text and "youtu.be" in help_text
     assert pick_lang("uz") == "uz" and pick_lang("ru-RU") == "ru" and pick_lang("de") == "en"
     assert pick_lang(None) == "en"
 
@@ -151,3 +153,37 @@ def test_x_media_and_photo_url():
 def test_album_split(n, sizes):
     from bot.handlers import _split
     assert [len(c) for c in _split(list(range(n)))] == sizes
+
+
+def test_youtube_live_stream_rejected(monkeypatch, tmp_path):
+    import yt_dlp
+    from bot.config import Settings
+    from bot.detect import parse_url
+    from bot.extract import fetch_media
+
+    monkeypatch.setattr(yt_dlp.YoutubeDL, "extract_info",
+                        lambda self, url, download=True, **kw: {"id": "x", "is_live": True, "live_status": "is_live"})
+    s = Settings(bot_token="1:x", tmp_dir=tmp_path)
+    with pytest.raises(errors.BotError) as e:
+        fetch_media(parse_url("https://youtu.be/dQw4w9WgXcQ"), tmp_path, s)
+    assert e.value.code == errors.UNSUPPORTED_URL
+
+
+def test_youtube_gets_js_runtime_and_only_youtube_extractor(monkeypatch, tmp_path):
+    import yt_dlp
+    from bot import extract
+    from bot.config import Settings
+    from bot.detect import parse_url
+
+    seen = {}
+
+    def fake(self, url, download=True, **kw):
+        seen.update(self.params)
+        return {"id": "x", "duration": 5000, "formats": [{"format_id": "18", "url": "https://r1.googlevideo.com/v", "vcodec": "avc1"}]}
+    monkeypatch.setattr(yt_dlp.YoutubeDL, "extract_info", fake)
+    s = Settings(bot_token="1:x", tmp_dir=tmp_path)
+    with pytest.raises(errors.BotError) as e:  # 5000 s > 900 s
+        extract.fetch_media(parse_url("https://www.youtube.com/watch?v=dQw4w9WgXcQ"), tmp_path, s)
+    assert e.value.code == errors.TOO_LARGE
+    assert seen["allowed_extractors"] == ["youtube"]
+    assert seen["js_runtimes"] == extract.js_runtimes()

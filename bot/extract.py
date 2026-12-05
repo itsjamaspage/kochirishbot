@@ -7,6 +7,7 @@ Everything here is blocking; handlers call `fetch_media` via asyncio.to_thread.
 from __future__ import annotations
 
 import copy
+import functools
 import json
 import logging
 import re
@@ -20,7 +21,7 @@ import yt_dlp
 
 from . import errors
 from .config import Settings
-from .detect import INSTAGRAM, THREADS, X, Link
+from .detect import INSTAGRAM, THREADS, X, YOUTUBE, Link
 from .errors import BotError
 
 log = logging.getLogger(__name__)
@@ -38,7 +39,12 @@ MEDIA_HOSTS = ("cdninstagram.com", "fbcdn.net", "twimg.com")
 
 # Only the platform's own extractors: a tweet that merely links elsewhere must
 # never make yt-dlp fetch that other site.
-_ALLOWED_EXTRACTORS = {X: [r"twitter(:.*)?"], INSTAGRAM: [r"instagram"], THREADS: [r"threads(:.*)?"]}
+_ALLOWED_EXTRACTORS = {
+    X: [r"twitter(:.*)?"],
+    INSTAGRAM: [r"instagram"],
+    THREADS: [r"threads(:.*)?"],
+    YOUTUBE: [r"youtube"],  # single videos only: no :tab / playlist extractors
+}
 
 
 @dataclass
@@ -57,6 +63,29 @@ class MediaResult:
 
     items: list[MediaItem] = field(default_factory=list)
     author: str | None = None
+
+
+@functools.lru_cache(maxsize=1)
+def js_runtimes() -> dict:
+    """JavaScript runtime for YouTube (yt-dlp needs one to read most formats).
+
+    Deno from the `deno` pip package is found even where pip's scripts folder is
+    not on PATH (e.g. Microsoft Store Python, user installs). Node is a fallback.
+    """
+    runtimes: dict = {}
+    deno_path = None
+    try:
+        from deno import find_deno_bin
+
+        deno_path = find_deno_bin()
+    except (ImportError, FileNotFoundError):
+        deno_path = shutil.which("deno")
+    if deno_path:
+        runtimes["deno"] = {"path": deno_path}
+    node_path = shutil.which("node")
+    if node_path:
+        runtimes["node"] = {"path": node_path}
+    return runtimes
 
 
 def has_native_threads() -> bool:
@@ -139,6 +168,8 @@ def _base_opts(link: Link, workdir: Path, settings: Settings) -> dict:
         "cachedir": False,
         "overwrites": True,
     }
+    if link.platform == YOUTUBE:
+        opts["js_runtimes"] = js_runtimes()
     if link.platform == INSTAGRAM:
         from yt_dlp.networking.impersonate import ImpersonateTarget
 
@@ -267,6 +298,8 @@ def _fetch_ytdlp(link: Link, workdir: Path, settings: Settings) -> MediaResult:
     opts = _base_opts(link, workdir, settings)
     with yt_dlp.YoutubeDL({**opts, "format": format_spec(HEIGHT_STEPS[0], last_resort=True)}) as ydl:
         info = ydl.extract_info(link.url, download=False)
+    if info.get("is_live") or info.get("live_status") in ("is_live", "is_upcoming", "post_live"):
+        raise BotError(errors.UNSUPPORTED_URL, f"live stream ({info.get('live_status')})")
     entries = _entries(info)
     items = _items_from_entries(entries, opts, workdir, settings)
     return MediaResult(items=items, author=_author(info) or (entries and _author(entries[0])) or None)

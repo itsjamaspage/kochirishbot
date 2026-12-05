@@ -1,7 +1,7 @@
 """Find a supported post link in message text and normalise it.
 
-Only Instagram, X/Twitter (and its embed mirrors) and Threads hosts are
-accepted. The clean URL is rebuilt from the path, so every query parameter
+Only Instagram, X/Twitter (and its embed mirrors), Threads and YouTube hosts
+are accepted. The clean URL is rebuilt from the path, so every query parameter
 (igsh, utm_*, s, t, ref_src...) is dropped and the bot never fetches a host
 the user chose.
 
@@ -18,15 +18,16 @@ import re
 import time
 from dataclasses import dataclass
 from typing import Callable
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import parse_qs, urljoin, urlsplit
 
 log = logging.getLogger(__name__)
 
 INSTAGRAM = "instagram"
 X = "x"
 THREADS = "threads"
+YOUTUBE = "youtube"
 
-PLATFORM_NAMES = {INSTAGRAM: "Instagram", X: "X", THREADS: "Threads"}
+PLATFORM_NAMES = {INSTAGRAM: "Instagram", X: "X", THREADS: "Threads", YOUTUBE: "YouTube"}
 
 _HOSTS = {
     "instagram.com": INSTAGRAM,
@@ -38,6 +39,10 @@ _HOSTS = {
     "fixupx.com": X,
     "threads.net": THREADS,
     "threads.com": THREADS,
+    "youtube.com": YOUTUBE,
+    "music.youtube.com": YOUTUBE,
+    "youtu.be": YOUTUBE,
+    "youtube-nocookie.com": YOUTUBE,
 }
 _SHORT_HOSTS = {"t.co": X}
 _HOST_PREFIXES = ("www.", "m.", "mobile.")
@@ -53,6 +58,10 @@ _TCO_RE = re.compile(r"^/([A-Za-z0-9]{4,16})/?$")
 _TH_POST_RE = re.compile(rf"^/@([A-Za-z0-9_.]+)/post/({_IG_CODE})(?:/media)?/?$")
 _TH_SHORT_RE = re.compile(rf"^/t/({_IG_CODE})/?$")
 _TH_SHARE_RE = re.compile(rf"^/share/({_IG_CODE})/?$")
+_YT_ID = r"[A-Za-z0-9_-]{11}"
+_YT_ID_RE = re.compile(rf"^{_YT_ID}$")
+_YT_PATH_RE = re.compile(rf"^/(shorts|live|embed|v|e)/({_YT_ID})/?$")
+_YT_SHORT_RE = re.compile(rf"^/({_YT_ID})/?$")  # youtu.be/<id>
 
 # Redirect resolution limits.
 MAX_REDIRECTS = 3
@@ -142,6 +151,9 @@ def parse_url(raw: str) -> Link | None:
         user = user or "i"
         return Link(X, f"https://x.com/{user}/status/{status_id}", status_id)
 
+    if platform == YOUTUBE:
+        return _parse_youtube(_split_host(full_host), path, parts.query)
+
     m = _TH_POST_RE.match(path)
     if m:
         user, code = m.groups()
@@ -155,6 +167,27 @@ def parse_url(raw: str) -> Link | None:
         (code,) = m.groups()
         return Link(THREADS, f"https://www.threads.com/share/{code}", "", needs_resolve=True)
     return None
+
+
+def _parse_youtube(host: str, path: str, query: str) -> Link | None:
+    """watch?v=, /shorts/, /live/, /embed/, /v/, youtu.be/<id>. Playlists, channels: no."""
+    video_id, kind = None, "watch"
+    if host == "youtu.be":
+        m = _YT_SHORT_RE.match(path)
+        video_id = m and m.group(1)
+    elif path.rstrip("/") == "/watch":
+        ids = parse_qs(query).get("v") or []
+        video_id = ids[0] if ids and _YT_ID_RE.match(ids[0]) else None
+    else:
+        m = _YT_PATH_RE.match(path)
+        if m:
+            video_id = m.group(2)
+            kind = "shorts" if m.group(1) == "shorts" else "watch"
+    if not video_id:
+        return None
+    url = (f"https://www.youtube.com/shorts/{video_id}" if kind == "shorts"
+           else f"https://www.youtube.com/watch?v={video_id}")
+    return Link(YOUTUBE, url, video_id)
 
 
 def find_link(text: str | None) -> Link | None:

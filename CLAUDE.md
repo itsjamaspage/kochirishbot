@@ -14,7 +14,8 @@ In scope (v1):
 
 - Instagram: reels, post videos, photos and carousels (`/reel/`, `/p/`, `/tv/`)
 - X: tweet videos, GIFs and photos (`x.com/.../status/...`, `twitter.com/.../status/...`)
-- Threads: post videos, photos and carousels (`threads.net` and `threads.com`, `/@user/post/...` and `/t/...`)
+- Threads: post videos, photos and carousels (`threads.net` and `threads.com`, `/@user/post/...`, `/t/...` and `/share/...`)
+- YouTube: single videos and Shorts (`watch?v=`, `youtu.be/`, `/shorts/`, `/live/` (finished only), `/embed/`); no playlists, channels or live streams. Short links (`t.co`, `/share/`) are resolved under the host allowlist (max 3 redirects, 10 s)
 - Several items (carousel, multi-photo tweet) are sent as Telegram albums of up to 10; max 20 items per post
 - Private chat with the bot: send a link, get the video
 - Works in groups too: the bot answers only messages that contain a supported link
@@ -36,7 +37,7 @@ Rules:
 
 - Python 3.12
 - `aiogram` 3.x, long polling (no webhook, no public URL needed, so it runs on a home PC or any host)
-- `yt-dlp` as a Python library (not a subprocess), installed as `yt-dlp[default,curl-cffi]` so browser impersonation works
+- `yt-dlp` as a Python library (not a subprocess), installed as `yt-dlp[default,curl-cffi,deno]` so browser impersonation works and YouTube has a JavaScript runtime
 - `ffmpeg` (system binary) for merging video + audio
 - `pydantic-settings` for config
 - Tests: `pytest`
@@ -133,6 +134,12 @@ The hard one. Instagram often answers "login required" or an empty response, esp
 - Support optional `cookies/instagram.txt` (Netscape format, exported by the bot owner from his own browser session). If the file exists, pass it to yt-dlp; if not, try without.
 - On a login error return `private_or_login`.
 - README must explain how to export the cookies file, and that a throwaway account is safer than a main one because Instagram can flag accounts used this way.
+
+### YouTube
+
+- Uses yt-dlp's `youtube` extractor only (`allowed_extractors`), with `js_runtimes` from `extract.js_runtimes()` (Deno from the `deno` pip package, Node as fallback).
+- Live and upcoming streams → `unsupported_url`. Duration limit and size step-down as for every video.
+- Optional `cookies/youtube.txt` for "Sign in to confirm you're not a bot".
 
 ### Threads
 
@@ -250,10 +257,10 @@ Hosting: long polling needs a process that stays running. Free web hosts that sl
 Platforms change often and yt-dlp ships fixes often. When a platform stops working, the first fix is always:
 
 ```
-pip install -U "yt-dlp[default,curl-cffi]"
+pip install -U "yt-dlp[default,curl-cffi,deno]"
 ```
 
-Do not pin yt-dlp to an exact version. Use `yt-dlp[default,curl-cffi]>=<current version>`.
+Do not pin yt-dlp to an exact version. Use `yt-dlp[default,curl-cffi,deno]>=<current version>`.
 
 ## 17. Definition of done
 
@@ -267,6 +274,6 @@ Do not pin yt-dlp to an exact version. Use `yt-dlp[default,curl-cffi]>=<current 
 ## 18. Later (not now)
 
 - Local Bot API server to raise the upload limit to 2 GB
-- TikTok / YouTube Shorts
+- TikTok
 - Audio-only (MP3) button
 - Usage stats for the owner

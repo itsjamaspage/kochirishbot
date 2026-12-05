@@ -1,6 +1,6 @@
 # @kochirish_bot: social video downloader for Telegram
 
-Send the bot a link to a public **Instagram**, **X (Twitter)** or **Threads** post and it replies with the post's **videos and photos**: a single video or photo as is, carousels and multi-photo tweets as a Telegram album (up to 20 items).
+Send the bot a link to a public **Instagram**, **X (Twitter)**, **Threads** or **YouTube** post and it replies with the post's **videos and photos**: a single video or photo as is, carousels and multi-photo tweets as a Telegram album (up to 20 items).
 Free, no ads, no paid APIs. Bot messages are in Uzbek, Russian and English (picked from the user's Telegram language).
 
 Supported links:
@@ -10,6 +10,9 @@ Supported links:
 | Instagram | `instagram.com/reel/…`, `/p/…`, `/tv/…`, `/share/…` |
 | X | `x.com/<user>/status/<id>`, `twitter.com/…`, `mobile.twitter.com/…`, `/i/status/<id>`, `/i/web/status/<id>`, mirrors `fxtwitter.com`, `vxtwitter.com`, `fixupx.com`, and `t.co/…` short links |
 | Threads | `threads.com/@user/post/…`, `threads.net/@user/post/…`, `/t/…`, `/share/…` |
+| YouTube | `youtube.com/watch?v=…`, `youtu.be/…`, `/shorts/…`, `/live/…` (finished streams only), `/embed/…`, `m.` and `music.youtube.com` |
+
+YouTube videos must also be at most `MAX_DURATION_SEC` long (15 minutes by default), and with the 50 MB limit longer videos come in lower quality. Playlists, channels and live streams are not supported; a link with `&list=…` downloads just that one video.
 
 Short and share links (`t.co/…`, `/share/…`) are opened to find the real post: at most 3 redirects within 10 seconds, and every hop must stay on one of the hosts above, so the bot never visits any other site.
 
@@ -69,6 +72,10 @@ Logs: `docker logs -f social-dl-bot`.
 
 ---
 
+### YouTube needs a JavaScript runtime
+
+yt-dlp needs a JavaScript runtime to read most YouTube formats. `pip install -r requirements.txt` installs **Deno** for that (the `deno` extra of yt-dlp), and the bot finds it on its own, even when pip's folder is not on PATH. On startup the log line shows `youtube js=deno`. If it says `youtube js=none`, run `pip install -U "yt-dlp[default,curl-cffi,deno]"`. If Node.js is installed, it is used as a fallback.
+
 ## 2. Instagram cookies (optional)
 
 Instagram often answers "login required", especially for servers in data centers (VPS, Render, Railway…). A home internet connection is blocked much less. If Instagram keeps failing, give the bot a cookies file:
@@ -79,7 +86,7 @@ Instagram often answers "login required", especially for servers in data centers
 4. Open `instagram.com`, click the extension, export in **Netscape** format.
 5. Save it as `cookies/instagram.txt` and restart the bot.
 
-The same works for X: `cookies/x.txt` (only needed for sensitive or age-restricted posts).
+The same works for X: `cookies/x.txt` (only needed for sensitive or age-restricted posts), and for YouTube: `cookies/youtube.txt` (only if YouTube answers "Sign in to confirm you're not a bot", which mostly happens on servers, or for age-restricted videos). Use a throwaway Google account for that too.
 
 Notes:
 - The bot never asks users for passwords or cookies; this file is for you, the owner, only.
@@ -106,7 +113,7 @@ No public URL, domain or open port is needed.
 Platforms change often and yt-dlp ships fixes often. **The first fix is always an update:**
 
 ```bash
-pip install -U "yt-dlp[default,curl-cffi]"
+pip install -U "yt-dlp[default,curl-cffi,deno]"
 ```
 
 With Docker, rebuild the image without cache so the newest yt-dlp is installed:
