@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import shutil
+import socket
 import sys
 
 from aiogram import Bot, Dispatcher
@@ -25,9 +26,26 @@ async def set_commands(bot: Bot) -> None:
             [
                 BotCommand(command="start", description=t(lang, "cmd_start")),
                 BotCommand(command="help", description=t(lang, "cmd_help")),
+                BotCommand(command="song", description=t(lang, "cmd_song")),
             ],
             language_code=code,
         )
+
+
+INSTANCE_PORT = 47613  # localhost only; just a "this bot is already running" marker
+
+
+def single_instance_lock() -> socket.socket | None:
+    """Two copies polling one token make Telegram reject both. Hold a local port
+    while running; the OS frees it when the process ends, even after a crash."""
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        sock.bind(("127.0.0.1", INSTANCE_PORT))
+        sock.listen(1)
+    except OSError:
+        sock.close()
+        return None
+    return sock
 
 
 def check_ffmpeg() -> bool:
@@ -51,6 +69,10 @@ async def main() -> None:
     )
     logging.getLogger("aiogram.event").setLevel(logging.WARNING)
 
+    lock = single_instance_lock()
+    if lock is None:
+        log.error("The bot is already running on this computer (maybe in another window). Not starting twice.")
+        sys.exit(3)
     if not check_ffmpeg():
         sys.exit(1)
     if not js_runtimes():

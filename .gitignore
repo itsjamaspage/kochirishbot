@@ -7,3 +7,4 @@ cookies/*
 !cookies/.gitkeep
 tmp/*
 !tmp/.gitkeep
+logs/

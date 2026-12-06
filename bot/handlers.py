@@ -1,4 +1,4 @@
-"""/start, /help and link messages."""
+"""/start, /help, /song, link messages and song recognition."""
 
 from __future__ import annotations
 
@@ -11,7 +11,10 @@ from aiogram import Bot, F, Router
 from aiogram.enums import ChatType
 from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
 from aiogram.filters import Command, CommandStart
-from aiogram.types import FSInputFile, InputMediaPhoto, InputMediaVideo, Message, ReplyParameters
+from aiogram.types import (
+    FSInputFile, InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto, InputMediaVideo, Message,
+    ReplyParameters,
+)
 from aiogram.utils.chat_action import ChatActionSender
 
 from . import errors
@@ -20,6 +23,7 @@ from .config import Settings
 from .detect import Link, find_link, resolve_link
 from .extract import MediaItem, MediaResult, fetch_media
 from .limits import FailureStreak, FileIdCache, RateLimiter
+from .music import TELEGRAM_DOWNLOAD_LIMIT, MusicFinder, Song, extract_clips
 from .texts import pick_lang, t
 
 log = logging.getLogger(__name__)
@@ -36,6 +40,8 @@ class Services:
     rate: RateLimiter
     cache: FileIdCache = field(default_factory=lambda: FileIdCache(500))
     streak: FailureStreak = field(default_factory=lambda: FailureStreak(5))
+    music: MusicFinder = field(default_factory=MusicFinder)
+    tasks: set = field(default_factory=set)  # background song searches (kept referenced)
 
     @classmethod
     def from_settings(cls, settings: Settings) -> Services:
@@ -43,6 +49,7 @@ class Services:
             settings=settings,
             semaphore=asyncio.Semaphore(max(1, settings.max_concurrent_downloads)),
             rate=RateLimiter(settings.rate_limit_per_min, 60.0),
+            music=MusicFinder(enabled=settings.find_music),
         )
 
 
@@ -77,6 +84,18 @@ async def cmd_help(message: Message, services: Services) -> None:
         limit=services.settings.max_filesize_mb,
         minutes=services.settings.max_duration_sec // 60,
     ))
+
+
+def song_keyboard(song: Song) -> InlineKeyboardMarkup:
+    rows = []
+    if song.shazam_url:
+        label = song.label if len(song.label) <= 60 else song.label[:59] + "…"
+        rows.append([InlineKeyboardButton(text=f"🎵 {label}", url=song.shazam_url)])
+    rows.append([
+        InlineKeyboardButton(text="YouTube", url=song.youtube_url),
+        InlineKeyboardButton(text="Spotify", url=song.spotify_url),
+    ])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 # A "source" is either a freshly downloaded MediaItem or a cached (kind, file_id).
@@ -123,8 +142,10 @@ def _input_media(src: Source, caption: str | None):
     return InputMediaVideo(media=file_id, caption=caption, supports_streaming=True)
 
 
-async def _send_one(bot: Bot, chat_id: int, src: Source, caption: str, reply: ReplyParameters) -> Message:
-    common = dict(chat_id=chat_id, caption=caption, reply_parameters=reply, request_timeout=UPLOAD_TIMEOUT)
+async def _send_one(bot: Bot, chat_id: int, src: Source, caption: str, reply: ReplyParameters,
+                    reply_markup: InlineKeyboardMarkup | None = None) -> Message:
+    common = dict(chat_id=chat_id, caption=caption, reply_parameters=reply, request_timeout=UPLOAD_TIMEOUT,
+                  reply_markup=reply_markup)
     if isinstance(src, MediaItem):
         if src.kind == "photo":
             return await bot.send_photo(photo=FSInputFile(src.path), **common)
@@ -143,19 +164,58 @@ async def _send_one(bot: Bot, chat_id: int, src: Source, caption: str, reply: Re
     return await bot.send_video(video=file_id, supports_streaming=True, **common)
 
 
-async def send_media(bot: Bot, message: Message, sources: list[Source], caption: str) -> list[tuple[str, str]]:
-    """Send one item, or albums of up to 10, as a reply. Returns (kind, file_id) per item."""
+async def send_media(bot: Bot, message: Message, sources: list[Source], caption: str,
+                     song: Song | None = None) -> list[Message]:
+    """Send one item, or albums of up to 10, as a reply. Returns the sent messages."""
     reply = ReplyParameters(message_id=message.message_id, allow_sending_without_reply=True)
     if len(sources) == 1:
-        return [_file_of(await _send_one(bot, message.chat.id, sources[0], caption, reply))]
-    sent: list[tuple[str, str]] = []
+        markup = song_keyboard(song) if song else None
+        return [await _send_one(bot, message.chat.id, sources[0], caption, reply, markup)]
+    sent: list[Message] = []
     for n, chunk in enumerate(_split(sources)):
         media = [_input_media(src, caption if n == 0 and i == 0 else None) for i, src in enumerate(chunk)]
-        msgs = await bot.send_media_group(
+        sent.extend(await bot.send_media_group(
             chat_id=message.chat.id, media=media, reply_parameters=reply, request_timeout=UPLOAD_TIMEOUT
-        )
-        sent.extend(_file_of(m) for m in msgs)
+        ))
+    if song:  # albums cannot carry buttons: one short message under them
+        await _send_song_note(bot, sent[0], song)
     return sent
+
+
+async def _send_song_note(bot: Bot, under: Message, song: Song) -> None:
+    with suppress(TelegramAPIError):
+        await bot.send_message(
+            chat_id=under.chat.id, text=f"🎵 {song.label}", reply_markup=song_keyboard(song),
+            reply_parameters=ReplyParameters(message_id=under.message_id, allow_sending_without_reply=True),
+        )
+
+
+async def _attach_song(bot: Bot, services: Services, key: tuple[str, str], sent: list[Message],
+                       clips: list[bytes]) -> None:
+    """Background: recognise the music of a downloaded video and show it under the post."""
+    try:
+        song = await services.music.recognize_clips(clips)
+    except Exception:
+        return  # already logged; the download itself succeeded
+    if song is None:
+        return
+    log.info("song for %s %s: %s", key[0], key[1], song.label)
+    cached = services.cache.get(key)
+    if cached:
+        services.cache.put(key, (cached[0], cached[1], song))
+    if len(sent) == 1:
+        with suppress(TelegramAPIError):
+            await bot.edit_message_reply_markup(
+                chat_id=sent[0].chat.id, message_id=sent[0].message_id, reply_markup=song_keyboard(song)
+            )
+    else:
+        await _send_song_note(bot, sent[0], song)
+
+
+def _spawn(services: Services, coro) -> None:
+    task = asyncio.create_task(coro)
+    services.tasks.add(task)
+    task.add_done_callback(services.tasks.discard)
 
 
 async def _notify_admin(bot: Bot, services: Services, platform: str) -> None:
@@ -164,10 +224,85 @@ async def _notify_admin(bot: Bot, services: Services, platform: str) -> None:
         return
     text = (
         f"⚠️ {platform}: {services.streak.threshold} failed downloads in a row.\n"
-        'yt-dlp probably needs an update: pip install -U "yt-dlp[default,curl-cffi]"'
+        'yt-dlp probably needs an update: pip install -U "yt-dlp[default,curl-cffi,deno]"'
     )
     with suppress(TelegramAPIError):
         await bot.send_message(admin, text)
+
+
+def media_of(message: Message | None) -> tuple[str, int | None, float | None] | None:
+    """(file_id, size, duration) of audio/video in a message, else None."""
+    if message is None:
+        return None
+    for obj in (message.voice, message.audio, message.video, message.video_note):
+        if obj is not None:
+            return obj.file_id, obj.file_size, getattr(obj, "duration", None)
+    doc = message.document
+    if doc and (doc.mime_type or "").startswith(("audio/", "video/")):
+        return doc.file_id, doc.file_size, None
+    return None
+
+
+async def find_song(reply_to: Message, media: tuple[str, int | None, float | None], bot: Bot,
+                    services: Services) -> None:
+    lang = _lang(reply_to)
+    if not services.music.enabled:
+        await reply_to.reply(t(lang, "music_failed"))
+        return
+    user_id = reply_to.from_user.id if reply_to.from_user else reply_to.chat.id
+    if not services.rate.allow(user_id):
+        await reply_to.reply(t(lang, "rate_limited"))
+        return
+    file_id, size, duration = media
+    if size and size > TELEGRAM_DOWNLOAD_LIMIT:
+        await reply_to.reply(t(lang, "music_too_big"))
+        return
+    status = await reply_to.reply(t(lang, "music_searching"))
+    workdir = None
+    try:
+        workdir = new_workdir(services.settings.tmp_dir)
+        path = workdir / "media"
+        await bot.download(file_id, destination=path, timeout=120)
+        song = await services.music.recognize_file(path, duration)
+        if song:
+            log.info("song from media user=%s: %s", user_id, song.label)
+            await status.edit_text(t(lang, "music_found", song=song.label), reply_markup=song_keyboard(song))
+        else:
+            await status.edit_text(t(lang, "music_not_found"))
+    except TelegramBadRequest as exc:
+        too_big = "too big" in str(exc).lower()
+        log.warning("song search: Telegram refused the file: %s", exc)
+        with suppress(TelegramAPIError):
+            await status.edit_text(t(lang, "music_too_big" if too_big else "music_failed"))
+    except Exception:
+        log.exception("song search failed")
+        with suppress(TelegramAPIError):
+            await status.edit_text(t(lang, "music_failed"))
+    finally:
+        remove(workdir)
+
+
+@router.message(Command("song", "shazam"))
+async def cmd_song(message: Message, bot: Bot, services: Services) -> None:
+    """Reply /song to a voice message, audio or video (works in groups too)."""
+    target = message.reply_to_message
+    media = media_of(target) or media_of(message)
+    if media is None:
+        await message.reply(t(_lang(message), "music_usage"))
+        return
+    await find_song(message, media, bot, services)
+
+
+@router.message(F.voice | F.audio | F.video | F.video_note | F.document)
+async def on_media(message: Message, bot: Bot, services: Services) -> None:
+    if find_link(message.caption):  # a video with a post link in its caption: the link wins
+        await on_message(message, bot, services)
+        return
+    if message.chat.type != ChatType.PRIVATE:
+        return  # groups: only on /song
+    media = media_of(message)
+    if media is not None:
+        await find_song(message, media, bot, services)
 
 
 @router.message(F.text | F.caption)
@@ -203,9 +338,9 @@ async def on_message(message: Message, bot: Bot, services: Services) -> None:
 
     cached = services.cache.get(key)
     if cached:
-        caption, files = cached
+        caption, files, song = cached
         try:
-            await send_media(bot, message, list(files), caption)
+            await send_media(bot, message, list(files), caption, song)
             log.info("cache hit %s %s user=%s", link.platform, link.post_id, user_id)
             return
         except TelegramBadRequest:
@@ -232,9 +367,16 @@ async def on_message(message: Message, bot: Bot, services: Services) -> None:
             async with ChatActionSender.upload_document(bot=bot, chat_id=message.chat.id):
                 result: MediaResult = await asyncio.to_thread(fetch_media, link, workdir, services.settings)
                 caption = build_caption(result.author, link)
-                files = await send_media(bot, message, list(result.items), caption)
-        services.cache.put(key, (caption, tuple(files)))
+                sent = await send_media(bot, message, list(result.items), caption)
+                files = [_file_of(m) for m in sent]
+        services.cache.put(key, (caption, tuple(files), None))
         services.streak.success(link.platform)
+        video = next((i for i in result.items if i.kind == "video"), None)
+        if video is not None and services.music.enabled:
+            # Clips are cut now, before the temp folder goes; Shazam runs in the background.
+            clips = await asyncio.to_thread(extract_clips, video.path, video.duration)
+            if clips:
+                _spawn(services, _attach_song(bot, services, key, sent, clips))
         log.info("sent %s %s: %s", link.platform, link.post_id, ",".join(k for k, _ in files))
         with suppress(TelegramBadRequest):
             await status.delete()

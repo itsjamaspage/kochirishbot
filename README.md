@@ -45,6 +45,7 @@ Put the token in `.env`:
 | `MAX_CONCURRENT_DOWNLOADS` | 3 | Others wait in a queue |
 | `COOKIES_DIR` | `./cookies` | Optional cookie files (see below) |
 | `TMP_DIR` | `./tmp` | Temp downloads, wiped on start and after every request |
+| `FIND_MUSIC` | true | Recognise songs (Shazam) in downloads and in voice/audio/video users send |
 | `ADMIN_ID` | – | Your Telegram user id. If set, you get a message when one platform fails 5 times in a row |
 
 To find your user id, message **@userinfobot**.
@@ -96,19 +97,51 @@ Notes:
 
 ---
 
-## 3. Hosting
+## 3. Keep the bot online
 
-Long polling needs a process that stays running all the time. Free web hosts that sleep when idle will stop the bot.
-Realistic free options:
+The bot only answers while its process runs. Pick **one** place to run it: two copies with the same token make Telegram reject both (on one computer the bot refuses to start a second copy by itself).
 
-- **Your home PC** (best for Instagram). Run the Docker command above; `--restart unless-stopped` brings it back after a reboot.
-- **An always-free VM** (e.g. Oracle Cloud Free Tier, Google Cloud e2-micro). Works well for X and Threads; Instagram may need cookies there.
+### Option A: your Windows PC (best for Instagram and YouTube)
 
-No public URL, domain or open port is needed.
+Home internet is blocked by Instagram and YouTube far less than servers are. In PowerShell, in the project folder:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\windows\install_autostart.ps1
+```
+
+This starts the bot now in a minimized window and again every time you log in to Windows. If it crashes it restarts after 15 seconds, and on every start it updates yt-dlp. The log is `logs\bot.log`.
+
+- Keep the PC from sleeping while plugged in: `powercfg /change standby-timeout-ac 0`
+- Turn autostart off: `powershell -ExecutionPolicy Bypass -File scripts\windows\uninstall_autostart.ps1`, then close the bot's window.
+
+The bot is offline while the PC is off, asleep, or logged out.
+
+### Option B: a free always-on server (online 24/7)
+
+[Oracle Cloud Always Free](https://www.oracle.com/cloud/free/) gives a free Ubuntu VM that never sleeps (sign-up asks for a card for verification; Always Free resources are not charged). Google Cloud's e2-micro free tier also works. On the server:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/itsjamaspage/kochirishbot/main/deploy/linux/setup.sh | bash
+```
+
+The first run installs everything and asks you to put the token in `~/kochirishbot/.env` (`nano ~/kochirishbot/.env`); run the same command again and the bot starts as a service. It starts on boot, restarts on crash, and restarts weekly to pick up yt-dlp updates. Run the command again any time to update the bot. Logs: `journalctl -u kochirishbot -f`.
+
+Servers are blocked more often by Instagram and YouTube: X and Threads usually just work, Instagram and YouTube may need `cookies/instagram.txt` / `cookies/youtube.txt` (section 2). Copy them with `scp cookies/*.txt <user>@<server-ip>:~/kochirishbot/cookies/` and restart: `sudo systemctl restart kochirishbot`.
+
+Docker on any server also works (section 1). No public URL, domain or open port is needed in any option.
 
 ---
 
-## 4. Maintenance: when a platform stops working
+## 4. Song finder (Shazam)
+
+- **After a download:** when the video has music, buttons appear under it a few seconds later: 🎵 *Artist — Title* (opens Shazam), **YouTube** and **Spotify** (search). For albums the song comes as a short message under the album.
+- **Any audio:** send the bot a voice message (hold the mic next to the music), an audio file, a video or a video note, and it replies with the song. In groups reply `/song` to such a message.
+- Uses the free `shazamio` library (no key). Telegram lets bots download files up to 20 MB, so larger videos need a shorter clip.
+- Turn it off with `FIND_MUSIC=false` in `.env`.
+
+---
+
+## 5. Maintenance: when a platform stops working
 
 Platforms change often and yt-dlp ships fixes often. **The first fix is always an update:**
 
@@ -130,7 +163,7 @@ If `ADMIN_ID` is set, the bot messages you after 5 failures in a row on one plat
 
 ---
 
-## 5. How it works
+## 6. How it works
 
 1. Find the first supported link in the message; tracking parameters (`igsh`, `utm_*`, `s`, `t`, `ref_src`…) are dropped. Only the three platforms' own hosts are ever fetched.
 2. Read the post info without downloading: every video and photo of the post, in order; check video durations.
@@ -141,7 +174,7 @@ If `ADMIN_ID` is set, the bot messages you after 5 failures in a row on one plat
 
 Errors users can see: unsupported link, no video or photo in the post, private / login required, too many requests, too large, download failed. Raw errors are only written to the log.
 
-## 6. Development
+## 7. Development
 
 ```bash
 pytest -q
@@ -158,6 +191,7 @@ bot/
   errors.py     exceptions -> error codes
   texts.py      uz / ru / en strings
   limits.py     rate limit, file_id cache, failure streaks
+  music.py      song recognition (Shazam) and audio clips
   cleanup.py    temp folders
 tests/          detect, Threads parser (HTML fixtures: video, photo, carousel, text-only), format choice, X media, albums, handler flow
 ```

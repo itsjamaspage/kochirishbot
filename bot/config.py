@@ -15,6 +15,7 @@ class Settings(BaseSettings):
     cookies_dir: Path = Path("./cookies")
     tmp_dir: Path = Path("./tmp")
     admin_id: int | None = None
+    find_music: bool = True  # Shazam song recognition
 
     @field_validator("admin_id", mode="before")
     @classmethod
