@@ -46,6 +46,7 @@ Put the token in `.env`:
 | `COOKIES_DIR` | `./cookies` | Optional cookie files (see below) |
 | `TMP_DIR` | `./tmp` | Temp downloads, wiped on start and after every request |
 | `FIND_MUSIC` | true | Recognise songs (Shazam) in downloads and in voice/audio/video users send |
+| `WEBHOOK_URL` | – | Webhook mode for hosts that need an incoming HTTPS URL (set automatically on Render). Empty = polling |
 | `ADMIN_ID` | – | Your Telegram user id. If set, you get a message when one platform fails 5 times in a row |
 
 To find your user id, message **@userinfobot**.
@@ -128,7 +129,21 @@ The first run installs everything and asks you to put the token in `~/kochirishb
 
 Servers are blocked more often by Instagram and YouTube: X and Threads usually just work, Instagram and YouTube may need `cookies/instagram.txt` / `cookies/youtube.txt` (section 2). Copy them with `scp cookies/*.txt <user>@<server-ip>:~/kochirishbot/cookies/` and restart: `sudo systemctl restart kochirishbot`.
 
-Docker on any server also works (section 1). No public URL, domain or open port is needed in any option.
+### Option C: Render free plan (no card needed)
+
+1. Sign in at [render.com](https://render.com) with GitHub.
+2. **New → Web Service**, pick the `kochirishbot` repository.
+3. Language **Docker**, Region **Frankfurt**, Instance type **Free**.
+4. Environment variables: `BOT_TOKEN` = your token, `MAX_CONCURRENT_DOWNLOADS` = `1` (the free server has 512 MB).
+5. Advanced → Health Check Path: `/health`. Click **Deploy**.
+
+On Render the bot runs in webhook mode by itself (Render sets `RENDER_EXTERNAL_URL`): Telegram sends each message to `https://<name>.onrender.com/telegram`. Render's free plan sleeps after 15 minutes without visits, so the bot opens its own `/health` page every 10 minutes to stay awake. If it sleeps anyway (restart, deploy), the next Telegram message wakes it and that one reply comes 30–60 seconds late. For extra safety add a free job on [cron-job.org](https://cron-job.org) that opens `https://<name>.onrender.com/health` every 10 minutes.
+
+A push to GitHub redeploys the bot. To get a newer yt-dlp: Render → your service → **Manual Deploy → Clear build cache & deploy**.
+
+Run the bot in one place only: a copy started on your PC switches Telegram back to polling and Render stops getting messages (the next Render restart switches it back).
+
+Docker on any server also works (section 1). Options A and B need no public URL, domain or open port.
 
 ---
 
