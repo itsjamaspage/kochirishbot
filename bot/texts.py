@@ -33,6 +33,9 @@ TEXTS: dict[str, dict[str, str]] = {
         "music_not_found": "Qo‘shiq topilmadi. 10–20 soniyalik aniqroq parcha yuboring.",
         "music_too_big": "Fayl juda katta (20 MB gacha). Qisqaroq parcha yoki ovozli xabar yuboring.",
         "music_failed": "Qo‘shiq qidiruvi hozir ishlamayapti. Keyinroq urinib ko‘ring.",
+        "music_dl_wait": "⏳ Qo‘shiq yuklanmoqda…",
+        "music_dl_not_found": "Bu qo‘shiqni yuklab bo‘lmadi.",
+        "music_dl_failed": "Qo‘shiqni yuklab bo‘lmadi. Keyinroq urinib ko‘ring.",
         "music_usage": "Ovozli xabar, audio yoki video yuboring — qo‘shiqni topaman. Guruhda unga /song deb javob yozing.",
     },
     "ru": {
@@ -65,6 +68,9 @@ TEXTS: dict[str, dict[str, str]] = {
         "music_not_found": "Песня не найдена. Пришлите более чёткий фрагмент на 10–20 секунд.",
         "music_too_big": "Файл слишком большой (до 20 МБ). Пришлите фрагмент покороче или голосовое.",
         "music_failed": "Поиск песен сейчас не работает. Попробуйте позже.",
+        "music_dl_wait": "⏳ Скачиваю песню…",
+        "music_dl_not_found": "Не удалось найти эту песню для скачивания.",
+        "music_dl_failed": "Не удалось скачать песню. Попробуйте позже.",
         "music_usage": "Пришлите голосовое, аудио или видео — я найду песню. В группе ответьте на него командой /song.",
     },
     "en": {
@@ -97,6 +103,9 @@ TEXTS: dict[str, dict[str, str]] = {
         "music_not_found": "Couldn't recognise the song. Try a clearer 10–20 second clip.",
         "music_too_big": "The file is too big to check (max 20 MB). Send a shorter clip or a voice message.",
         "music_failed": "Song search isn't available right now. Please try again later.",
+        "music_dl_wait": "⏳ Downloading the song…",
+        "music_dl_not_found": "Couldn't find this song to download.",
+        "music_dl_failed": "Couldn't download the song. Please try again later.",
         "music_usage": "Send me a voice message, audio or video and I'll find the song. In groups, reply to it with /song.",
     },
 }

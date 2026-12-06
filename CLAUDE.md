@@ -20,7 +20,7 @@ In scope (v1):
 - Private chat with the bot: send a link, get the video
 - Works in groups too: the bot answers only messages that contain a supported link
 - Bot messages in Uzbek, Russian and English
-- Song finder (Shazam via `shazamio`, free): buttons under downloaded videos with music; voice/audio/video/video notes sent in private (or `/song` as a reply in groups) are recognised. `FIND_MUSIC=false` turns it off
+- Song finder (Shazam via `shazamio`, free): buttons under downloaded videos with music; voice/audio/video/video notes sent in private (or `/song` as a reply in groups) are recognised. a ⬇️ MP3 button under a found song sends the song as audio (`bot/songdl.py`: YouTube search, SoundCloud fallback, previews rejected). `FIND_MUSIC=false` turns it off
 - Always online: `scripts/windows/install_autostart.ps1` (PC) or `deploy/linux/setup.sh` (free VM, systemd). One instance per token; the bot holds a localhost port so a second copy on one machine exits
 
 Out of scope (v1):

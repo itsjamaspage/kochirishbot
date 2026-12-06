@@ -174,7 +174,8 @@ def test_voice_in_private_finds_song(services, monkeypatch):
     edit = bot.of(EditMessageText)[-1]
     assert edit.text == "🎵 The Weeknd — Blinding Lights"
     buttons = [b for row in edit.reply_markup.inline_keyboard for b in row]
-    assert [b.url for b in buttons] == [SONG.shazam_url, SONG.youtube_url, SONG.spotify_url]
+    assert [b.url for b in buttons] == [SONG.shazam_url, SONG.youtube_url, SONG.spotify_url, None]
+    assert buttons[-1].callback_data == "mp3"
     assert list(services.settings.tmp_dir.iterdir()) == []
 
 

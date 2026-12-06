@@ -150,6 +150,7 @@ Docker on any server also works (section 1). Options A and B need no public URL,
 ## 4. Song finder (Shazam)
 
 - **After a download:** when the video has music, buttons appear under it a few seconds later: 🎵 *Artist — Title* (opens Shazam), **YouTube** and **Spotify** (search). For albums the song comes as a short message under the album.
+- **⬇️ MP3:** tap it under a found song and the bot sends the song as an audio file. It searches YouTube (only YouTube's own extractor, first result between 1 and 15 minutes) and falls back to SoundCloud; 30-second previews are rejected. The same song a second time is sent instantly from Telegram's cache. The button reads the song from its own message, so it keeps working after a restart.
 - **Any audio:** send the bot a voice message (hold the mic next to the music), an audio file, a video or a video note, and it replies with the song. In groups reply `/song` to such a message.
 - Uses the free `shazamio` library (no key). Telegram lets bots download files up to 20 MB, so larger videos need a shorter clip.
 - Turn it off with `FIND_MUSIC=false` in `.env`.

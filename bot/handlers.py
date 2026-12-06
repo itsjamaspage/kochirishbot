@@ -4,15 +4,17 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from contextlib import suppress
 from dataclasses import dataclass, field
+from urllib.parse import parse_qs, urlsplit
 
 from aiogram import Bot, F, Router
 from aiogram.enums import ChatType
 from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
 from aiogram.filters import Command, CommandStart
 from aiogram.types import (
-    FSInputFile, InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto, InputMediaVideo, Message,
+    CallbackQuery, FSInputFile, InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto, InputMediaVideo, Message,
     ReplyParameters,
 )
 from aiogram.utils.chat_action import ChatActionSender
@@ -24,6 +26,7 @@ from .detect import Link, find_link, resolve_link
 from .extract import MediaItem, MediaResult, fetch_media
 from .limits import FailureStreak, FileIdCache, RateLimiter
 from .music import TELEGRAM_DOWNLOAD_LIMIT, MusicFinder, Song, extract_clips
+from .songdl import download_song
 from .texts import pick_lang, t
 
 log = logging.getLogger(__name__)
@@ -42,6 +45,8 @@ class Services:
     streak: FailureStreak = field(default_factory=lambda: FailureStreak(5))
     music: MusicFinder = field(default_factory=MusicFinder)
     tasks: set = field(default_factory=set)  # background song searches (kept referenced)
+    songs: FileIdCache = field(default_factory=lambda: FileIdCache(300))  # query -> audio file_id
+    song_jobs: set = field(default_factory=set)  # (chat, message) whose MP3 is being fetched
 
     @classmethod
     def from_settings(cls, settings: Settings) -> Services:
@@ -95,7 +100,32 @@ def song_keyboard(song: Song) -> InlineKeyboardMarkup:
         InlineKeyboardButton(text="YouTube", url=song.youtube_url),
         InlineKeyboardButton(text="Spotify", url=song.spotify_url),
     ])
+    rows.append([InlineKeyboardButton(text="⬇️ MP3", callback_data=MP3_CALLBACK)])
     return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+MP3_CALLBACK = "mp3"
+
+
+def song_from_keyboard(markup: InlineKeyboardMarkup | None) -> tuple[str, str, str] | None:
+    """(search query, title, performer) read back from our own song buttons.
+    The keyboard carries everything, so the MP3 button works without server-side state,
+    even after a restart."""
+    if not markup:
+        return None
+    query = title = performer = None
+    for row in markup.inline_keyboard:
+        for b in row:
+            if b.url and b.url.startswith("https://www.youtube.com/results?"):
+                query = (parse_qs(urlsplit(b.url).query).get("search_query") or [None])[0]
+            elif b.url and b.text.startswith("🎵 "):
+                label = b.text[2:].strip()
+                performer, sep, title = label.partition(" — ")
+                if not sep:
+                    performer, title = "", label
+    if not query or not query.strip():
+        return None
+    return query.strip(), (title or query).strip().rstrip("…"), (performer or "").strip()
 
 
 # A "source" is either a freshly downloaded MediaItem or a cached (kind, file_id).
@@ -210,6 +240,63 @@ async def _attach_song(bot: Bot, services: Services, key: tuple[str, str], sent:
             )
     else:
         await _send_song_note(bot, sent[0], song)
+
+
+def _audio_name(title: str, performer: str) -> str:
+    name = f"{performer} - {title}" if performer else title
+    return re.sub(r'[\\/:*?"<>|\x00-\x1f]+', " ", name).strip()[:60] or "song"
+
+
+@router.callback_query(F.data == MP3_CALLBACK)
+async def on_mp3(callback: CallbackQuery, bot: Bot, services: Services) -> None:
+    lang = pick_lang(callback.from_user.language_code if callback.from_user else None)
+    msg = callback.message
+    parsed = song_from_keyboard(getattr(msg, "reply_markup", None)) if msg else None
+    if parsed is None:
+        await callback.answer(t(lang, "music_dl_failed"), show_alert=True)
+        return
+    query, title, performer = parsed
+    job = (msg.chat.id, msg.message_id)
+    if job in services.song_jobs:
+        await callback.answer(t(lang, "music_dl_wait"))
+        return
+    reply = ReplyParameters(message_id=msg.message_id, allow_sending_without_reply=True)
+    cached = services.songs.get(("song", query.lower()))
+    if cached:
+        await callback.answer()
+        with suppress(TelegramAPIError):
+            await bot.send_audio(msg.chat.id, cached, title=title, performer=performer or None,
+                                 reply_parameters=reply)
+            return
+        services.songs.discard(("song", query.lower()))
+    if not services.rate.allow(callback.from_user.id):
+        await callback.answer(t(lang, "rate_limited"), show_alert=True)
+        return
+    await callback.answer(t(lang, "music_dl_wait"))
+    services.song_jobs.add(job)
+    workdir = new_workdir(services.settings.tmp_dir)
+    try:
+        async with ChatActionSender.upload_voice(bot=bot, chat_id=msg.chat.id):
+            async with services.semaphore:
+                song = await asyncio.to_thread(download_song, query, workdir, services.settings)
+            if song is None:
+                await bot.send_message(msg.chat.id, t(lang, "music_dl_not_found"), reply_parameters=reply)
+                return
+            sent = await bot.send_audio(
+                msg.chat.id, FSInputFile(song.path, filename=_audio_name(title, performer) + song.path.suffix),
+                title=title, performer=performer or None, duration=song.duration,
+                reply_parameters=reply, request_timeout=UPLOAD_TIMEOUT,
+            )
+            if sent.audio:
+                services.songs.put(("song", query.lower()), sent.audio.file_id)
+            log.info("sent song %r", query)
+    except Exception:
+        log.exception("mp3 for %r failed", query)
+        with suppress(TelegramAPIError):
+            await bot.send_message(msg.chat.id, t(lang, "music_dl_failed"), reply_parameters=reply)
+    finally:
+        services.song_jobs.discard(job)
+        remove(workdir)
 
 
 def _spawn(services: Services, coro) -> None:
