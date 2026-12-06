@@ -52,20 +52,26 @@ def clip_offsets(duration: float | None) -> list[float]:
 
 
 def extract_clip(path: Path, offset: float, seconds: int = CLIP_SECONDS) -> bytes | None:
-    """A mono 16 kHz WAV clip of the audio track, or None if there is no audio."""
+    """A mono 16 kHz WAV clip of the audio track, or None if there is no audio.
+    Written to a file, not a pipe: piped WAV has no length in its header, and Shazam's
+    decoder then fails with "unexpected end of file"."""
+    out = path.with_name(f"{path.stem}.clip{int(offset)}.wav")
     try:
         proc = subprocess.run(
-            ["ffmpeg", "-v", "error", "-ss", f"{offset:.2f}", "-t", str(seconds), "-i", str(path),
-             "-vn", "-ac", "1", "-ar", "16000", "-f", "wav", "-"],
+            ["ffmpeg", "-v", "error", "-y", "-ss", f"{offset:.2f}", "-t", str(seconds), "-i", str(path),
+             "-vn", "-ac", "1", "-ar", "16000", "-f", "wav", str(out)],
             capture_output=True, timeout=60,
         )
+        data = out.read_bytes() if proc.returncode == 0 and out.is_file() else b""
     except (OSError, subprocess.SubprocessError):
         log.warning("music: ffmpeg failed on %s", path.name)
         return None
+    finally:
+        out.unlink(missing_ok=True)
     # A WAV header alone is 44 bytes; under ~1 s of audio is useless.
-    if proc.returncode != 0 or len(proc.stdout) < 16000 * 2:
+    if len(data) < 16000 * 2:
         return None
-    return proc.stdout
+    return data
 
 
 def extract_clips(path: Path, duration: float | None) -> list[bytes]:

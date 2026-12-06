@@ -63,11 +63,25 @@ def test_extract_clip_from_video_and_voice(tmp_path):
                    "-c:v", "libx264")
     clip = extract_clip(video, 0)
     assert clip[:4] == b"RIFF" and clip[8:12] == b"WAVE"
+    assert int.from_bytes(clip[4:8], "little") == len(clip) - 8  # real length in the header
     assert 15 * 16000 * 2 <= len(clip) < 15 * 16000 * 2 + 1000  # 15 s, mono, 16-bit, 16 kHz
     assert extract_clip(voice, 0)[:4] == b"RIFF"
     assert extract_clip(silent, 0) is None  # no audio track
     assert extract_clip(tmp_path / "missing.mp4", 0) is None
     assert len(extract_clips(video, 20)) == 1
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["silent.mp4", "v.mp4", "voice.ogg"]  # no clip files left
+
+
+def test_clip_is_accepted_by_shazam_signature(tmp_path):
+    from shazamio_core import Recognizer, SearchParams  # local signature only, no network
+    audio = _make(tmp_path, "a.m4a", "-f", "lavfi", "-i", "sine=frequency=440:duration=20", "-c:a", "aac")
+    clip = extract_clip(audio, 0)
+
+    async def sign():
+        return await Recognizer(segment_duration_seconds=12).recognize_bytes(
+            clip, options=SearchParams(segment_duration_seconds=12))
+    sig = asyncio.run(sign())
+    assert sig.signature.uri.startswith("data:audio/vnd.shazam.sig;base64,")
 
 
 class FakeShazam:
