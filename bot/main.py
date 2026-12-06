@@ -8,8 +8,10 @@ import shutil
 import socket
 import sys
 
+from aiohttp import ClientSession, ClientTimeout, web
 from aiogram import Bot, Dispatcher
 from aiogram.types import BotCommand
+from aiogram.webhook.aiohttp_server import SimpleRequestHandler, setup_application
 
 from .cleanup import wipe_tmp
 from .config import Settings
@@ -104,10 +106,62 @@ async def main() -> None:
         me = await bot.get_me()
         log.info("running as @%s", me.username)
         await set_commands(bot)
-        await bot.delete_webhook(drop_pending_updates=False)
-        await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
+        if settings.webhook_url:
+            await run_webhook(bot, dp, settings)
+        else:
+            await bot.delete_webhook(drop_pending_updates=False)
+            await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
     finally:
         await bot.session.close()
+
+
+WEBHOOK_PATH = "/telegram"
+KEEPALIVE_EVERY = 10 * 60  # Render's free plan sleeps after 15 minutes without requests
+
+
+async def health(request: web.Request) -> web.Response:
+    return web.Response(text="ok")
+
+
+def build_app(bot: Bot, dp: Dispatcher, settings: Settings) -> web.Application:
+    app = web.Application()
+    app.router.add_get("/", health)
+    app.router.add_get("/health", health)
+    SimpleRequestHandler(dispatcher=dp, bot=bot, secret_token=settings.webhook_secret).register(app, path=WEBHOOK_PATH)
+    setup_application(app, dp, bot=bot)
+    return app
+
+
+async def keep_awake(url: str) -> None:
+    """Call our own public URL so the host sees traffic and doesn't put the bot to sleep.
+    If it sleeps anyway (restart, deploy), Telegram's next webhook call wakes it."""
+    async with ClientSession(timeout=ClientTimeout(total=30)) as session:
+        while True:
+            await asyncio.sleep(KEEPALIVE_EVERY)
+            try:
+                async with session.get(url) as resp:
+                    await resp.read()
+            except Exception as e:  # noqa: BLE001
+                log.warning("keep-awake ping failed: %s", e)
+
+
+async def run_webhook(bot: Bot, dp: Dispatcher, settings: Settings) -> None:
+    runner = web.AppRunner(build_app(bot, dp, settings))
+    await runner.setup()
+    await web.TCPSite(runner, "0.0.0.0", settings.port).start()
+    await bot.set_webhook(
+        settings.webhook_url + WEBHOOK_PATH,
+        secret_token=settings.webhook_secret,
+        allowed_updates=dp.resolve_used_update_types(),
+        drop_pending_updates=False,
+    )
+    log.info("webhook mode: %s%s, listening on port %s", settings.webhook_url, WEBHOOK_PATH, settings.port)
+    pinger = asyncio.create_task(keep_awake(settings.webhook_url + "/health"))
+    try:
+        await asyncio.Event().wait()  # run until the process is stopped
+    finally:
+        pinger.cancel()
+        await runner.cleanup()  # webhook stays set, so Telegram can wake a sleeping instance
 
 
 if __name__ == "__main__":
