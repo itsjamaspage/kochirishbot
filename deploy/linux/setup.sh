@@ -9,9 +9,17 @@ set -euo pipefail
 REPO="${REPO:-https://github.com/itsjamaspage/kochirishbot.git}"
 DIR="${DIR:-$HOME/kochirishbot}"
 SERVICE=kochirishbot
+RUN_AS="$(id -un)"
 
 sudo apt-get update -y
 sudo apt-get install -y git ffmpeg python3 python3-venv python3-pip
+
+# Small VMs (the free 1 GB AMD shape): add 2 GB swap so pip and ffmpeg don't run out of memory.
+if [ "$(awk '/MemTotal/{print $2}' /proc/meminfo)" -lt 2000000 ] && [ -z "$(swapon --show 2>/dev/null)" ]; then
+  { sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile >/dev/null \
+    && sudo swapon /swapfile && echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab >/dev/null \
+    && echo "Added 2 GB swap."; } || echo "Could not add swap (continuing)."
+fi
 
 if [ -d "$DIR/.git" ]; then
   git -C "$DIR" pull --ff-only
@@ -39,7 +47,7 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-User=$USER
+User=$RUN_AS
 WorkingDirectory=$DIR
 Environment=PYTHONUNBUFFERED=1
 # Newest yt-dlp on every start; a failed update does not block the start.
